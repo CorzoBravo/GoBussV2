@@ -101,6 +101,15 @@ bun run deploy:web
 
 Consulta [docs/PROPUESTA_TECNICA_CLOUDFLARE.md](./docs/PROPUESTA_TECNICA_CLOUDFLARE.md) para el detalle completo de arquitectura y operación.
 
+### CI/CD y Aprobación Previa al Despliegue
+
+Cada `push` a `main` ejecuta automáticamente la verificación completa (`typecheck`, `test` y `build`) en GitHub Actions y se detiene en la compuerta de aprobación del entorno **`production`** ([deploy.yml](./.github/workflows/deploy.yml)) para revisar los cambios antes de publicar en `gobussec.com`.
+
+En **GitHub → Settings → Environments → `production`** deben estar configurados los secretos:
+- `CLOUDFLARE_API_TOKEN`
+- `CLOUDFLARE_ACCOUNT_ID`
+- `CLOUDFLARE_HYPERDRIVE_ID`
+
 ---
 
 ## Verificación y Pruebas

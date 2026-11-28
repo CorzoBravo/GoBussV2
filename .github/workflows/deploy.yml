@@ -1,0 +1,82 @@
+name: Deploy GoBuss v2 to Cloudflare
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verificar tipos, pruebas y build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.2"
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Prepare Wrangler template for CI build
+        run: |
+          if [ ! -f apps/web/wrangler.jsonc ]; then
+            sed 's/<TU_HYPERDRIVE_ID>/00000000000000000000000000000000/' apps/web/wrangler.example.jsonc > apps/web/wrangler.jsonc
+          fi
+      - name: Typecheck workspaces
+        run: bun run typecheck
+      - name: Run full test suite
+        run: bun run test
+      - name: Build production bundles
+        run: bun run build
+
+  deploy:
+    name: Desplegar a Cloudflare (gobussec.com)
+    needs: verify
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://gobussec.com
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.2"
+      - name: Validate Cloudflare secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_HYPERDRIVE_ID: ${{ secrets.CLOUDFLARE_HYPERDRIVE_ID }}
+        run: |
+          missing=0
+          for var in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID CLOUDFLARE_HYPERDRIVE_ID; do
+            if [ -z "${!var}" ]; then
+              echo "::error::Falta el secreto $var en el environment 'production' de GitHub Actions."
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Generate Wrangler config from template
+        env:
+          CLOUDFLARE_HYPERDRIVE_ID: ${{ secrets.CLOUDFLARE_HYPERDRIVE_ID }}
+        run: |
+          bun -e "
+            const fs = require('node:fs');
+            const tpl = fs.readFileSync('apps/web/wrangler.example.jsonc', 'utf8');
+            const id = process.env.CLOUDFLARE_HYPERDRIVE_ID.trim();
+            fs.writeFileSync('apps/web/wrangler.jsonc', tpl.replace('<TU_HYPERDRIVE_ID>', id));
+          "
+      - name: Deploy Worker and Static Assets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: bun run deploy:web
