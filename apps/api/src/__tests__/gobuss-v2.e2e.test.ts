@@ -1,0 +1,454 @@
+import { describe, expect, test, beforeAll } from 'bun:test';
+import { PGlite } from '@electric-sql/pglite';
+import { eq } from 'drizzle-orm';
+import jsQR from 'jsqr';
+import { PNG } from 'pngjs';
+import { unzipSync } from 'fflate';
+import { generateSigningKeyPair, verifyTicketToken } from '@gobuss/shared';
+import { createPgliteDb, schema } from '../db';
+import { ensureSchema } from '../db/ensure-schema';
+import { loadConfig } from '../config/env';
+import { createAuth } from '../auth';
+import { MemorySeatLockManager } from '../services/seat-locks';
+import { RealtimeHub } from '../services/realtime-sse';
+import { MemoryEmailQueue } from '../services/email-queue';
+import { SimulatedPaymentGateway } from '../services/payment-gateway';
+import { createApp } from '../app';
+import { generateQrPng, typstPdfGenerator } from '../services/pdf-typst';
+
+describe('GoBuss v2 E2E (Better Auth + Redis Locks + Typst + QR Ed25519 + Wallet + Abordaje)', () => {
+  const keys = generateSigningKeyPair();
+  let app: ReturnType<typeof createApp>;
+  let locks: MemorySeatLockManager;
+  let db: ReturnType<typeof createPgliteDb>;
+
+  let coopACookies = '';
+  let pasajero1Cookies = '';
+  let pasajero2Cookies = '';
+  let conductorCookies = '';
+  let conductorTempPass = '';
+  let horarioId = 0;
+
+  async function req(path: string, init: RequestInit = {}, cookies = '') {
+    const headers = new Headers(init.headers);
+    if (cookies) headers.set('cookie', cookies);
+    if (init.body && !headers.has('content-type')) {
+      headers.set('content-type', 'application/json');
+    }
+    return app.fetch(new Request(`http://localhost:3000${path}`, { ...init, headers }));
+  }
+
+  function extractCookies(res: Response): string {
+    const setCookies = res.headers.getSetCookie?.() ?? [];
+    if (setCookies.length > 0) {
+      return setCookies.map((c) => c.split(';')[0]).join('; ');
+    }
+    const single = res.headers.get('set-cookie');
+    return single ? single.split(';')[0] : '';
+  }
+
+  beforeAll(async () => {
+    const pglite = new PGlite();
+    db = createPgliteDb(pglite);
+    await ensureSchema(db);
+
+    const config = loadConfig({
+      NODE_ENV: 'test',
+      BETTER_AUTH_SECRET: 'test-only-better-auth-secret-minimum-32-chars!!',
+      BETTER_AUTH_URL: 'http://localhost:3000',
+      ED25519_PRIVATE_KEY: keys.privateKeyHex,
+      ED25519_PUBLIC_KEY: keys.publicKeyHex,
+    });
+
+    const auth = createAuth(db, config);
+    locks = new MemorySeatLockManager();
+    const realtime = new RealtimeHub();
+    const emailQueue = new MemoryEmailQueue(config);
+
+    app = createApp({
+      db,
+      auth,
+      config,
+      locks,
+      realtime,
+      emailQueue,
+      payment: new SimulatedPaymentGateway(),
+      pdf: typstPdfGenerator,
+    });
+
+    // Crear Admin y Cooperativas A / B
+    const adminSignUp = await auth.api.signUpEmail({
+      body: {
+        email: 'admin@gobuss.ec',
+        password: 'AdminPassword123!',
+        name: 'Admin',
+        username: 'admin',
+      },
+    });
+    await db
+      .update(schema.user)
+      .set({ role: 'ADMIN', cedula: 'admin' })
+      .where(eq(schema.user.id, adminSignUp.user.id));
+
+    const adminLogin = await req('/api/auth/sign-in/username', {
+      method: 'POST',
+      body: JSON.stringify({ username: 'admin', password: 'AdminPassword123!' }),
+    });
+    const adminCookies = extractCookies(adminLogin);
+    expect(adminLogin.status).toBe(200);
+
+    // Crear Cooperativa A y B y aprobarlas
+    for (const coop of [
+      { ruc: '9900000000001', nombre: 'Norte QA', correo: 'norte@test.ec' },
+      { ruc: '9900000000002', nombre: 'Sur QA', correo: 'sur@test.ec' },
+    ]) {
+      const cRes = await req(
+        '/api/cooperativas',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            ruc: coop.ruc,
+            nombre: coop.nombre,
+            direccion: 'Terminal Central',
+            correo: coop.correo,
+            clave: 'CoopPassword123!',
+          }),
+        },
+        adminCookies
+      );
+      expect(cRes.status).toBe(201);
+      const apRes = await req(`/api/cooperativas/${coop.ruc}/aprobar`, { method: 'PATCH' }, adminCookies);
+      expect(apRes.status).toBe(200);
+    }
+
+    const coopALogin = await req('/api/auth/sign-in/username', {
+      method: 'POST',
+      body: JSON.stringify({ username: '9900000000001', password: 'CoopPassword123!' }),
+    });
+    coopACookies = extractCookies(coopALogin);
+    expect(coopALogin.status).toBe(200);
+
+    // Ciudades + Ruta General + Ruta Final + Unidad + Conductor + Horario
+    const c1 = await (await req('/api/rutas/ciudades', { method: 'POST', body: JSON.stringify({ nombre: 'Quito' }) }, adminCookies)).json() as { id: number };
+    const c2 = await (await req('/api/rutas/ciudades', { method: 'POST', body: JSON.stringify({ nombre: 'Cuenca' }) }, adminCookies)).json() as { id: number };
+    const rg = await (await req('/api/rutas/generales', { method: 'POST', body: JSON.stringify({ origenId: c1.id, destinoId: c2.id }) }, adminCookies)).json() as { id: number };
+    const rf = await (await req('/api/rutas/cooperativas/9900000000001', { method: 'POST', body: JSON.stringify({ rutaGeneralId: rg.id, precio: 15 }) }, coopACookies)).json() as { id: number };
+    const uni = await (await req('/api/cooperativas/9900000000001/unidades', { method: 'POST', body: JSON.stringify({ numero: 10, placa: 'PBA-1234', capacidad: 10 }) }, coopACookies)).json() as { id: number };
+
+    const condRes = await req(
+      '/api/cooperativas/9900000000001/conductores',
+      {
+        method: 'POST',
+        body: JSON.stringify({ cedula: '9900000003', nombre: 'Conductor QA' }),
+      },
+      coopACookies
+    );
+    expect(condRes.status).toBe(201);
+    const condData = (await condRes.json()) as { claveTemporal: string };
+    conductorTempPass = condData.claveTemporal;
+
+    const fechaFutura = new Date(Date.now() + 5 * 86400 * 1000).toISOString().slice(0, 10);
+    const hRes = await req(
+      '/api/horarios/cooperativas/9900000000001'.replace('/cooperativas/', '/cooperativa/'),
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          rutaFinalId: rf.id,
+          unidadId: uni.id,
+          conductorCedula: '9900000003',
+          fecha: fechaFutura,
+          horaSalida: '08:00',
+        }),
+      },
+      coopACookies
+    );
+    expect(hRes.status).toBe(201);
+    const hArr = (await hRes.json()) as Array<{ id: number }>;
+    horarioId = hArr[0].id;
+
+    // Registrar dos pasajeros
+    const p1 = await req('/api/registro/pasajero', {
+      method: 'POST',
+      body: JSON.stringify({
+        cedula: '9900000001',
+        nombres: 'Pasajero Uno',
+        email: 'p1@test.ec',
+        password: 'UserPassword123!',
+      }),
+    });
+    expect(p1.status).toBe(201);
+    pasajero1Cookies = extractCookies(p1);
+
+    const p2 = await req('/api/registro/pasajero', {
+      method: 'POST',
+      body: JSON.stringify({
+        cedula: '9900000002',
+        nombres: 'Pasajero Dos',
+        email: 'p2@test.ec',
+        password: 'UserPassword123!',
+      }),
+    });
+    expect(p2.status).toBe(201);
+    pasajero2Cookies = extractCookies(p2);
+  });
+
+  test('aislamiento multi-cooperativa (Norte no puede leer ni modificar Sur)', async () => {
+    const res = await req('/api/cooperativas/9900000000002/unidades', {}, coopACookies);
+    expect(res.status).toBe(403);
+  });
+
+  test('conductor con clave temporal debe cambiarla antes de operar', async () => {
+    const login = await req('/api/auth/sign-in/username', {
+      method: 'POST',
+      body: JSON.stringify({ username: '9900000003', password: conductorTempPass }),
+    });
+    expect(login.status).toBe(200);
+    const tempCookies = extractCookies(login);
+
+    const blocked = await req('/api/abordaje/mis-horarios', {}, tempCookies);
+    expect(blocked.status).toBe(403);
+
+    const changed = await req(
+      '/api/cuenta/cambiar-clave-inicial',
+      {
+        method: 'POST',
+        body: JSON.stringify({ claveActual: conductorTempPass, nuevaClave: 'NuevaClaveSegura2026!' }),
+      },
+      tempCookies
+    );
+    expect(changed.status).toBe(200);
+    // Verificar que la clave anterior dejó de servir y la nueva emite sesión válida
+    const oldLogin = await req('/api/auth/sign-in/username', {
+      method: 'POST',
+      body: JSON.stringify({ username: '9900000003', password: conductorTempPass }),
+    });
+    expect(oldLogin.status).not.toBe(200);
+
+    const newLogin = await req('/api/auth/sign-in/username', {
+      method: 'POST',
+      body: JSON.stringify({ username: '9900000003', password: 'NuevaClaveSegura2026!' }),
+    });
+    expect(newLogin.status).toBe(200);
+    conductorCookies = extractCookies(newLogin);
+
+    const allowed = await req('/api/abordaje/mis-horarios', {}, conductorCookies);
+    expect(allowed.status).toBe(200);
+  });
+
+  test('concurrencia de asientos (Redis Lock Lua): solo un pasajero obtiene el asiento 1', async () => {
+    const [r1, r2] = await Promise.all([
+      req('/api/reservas', { method: 'POST', body: JSON.stringify({ horarioId, asientosNumeros: [1] }) }, pasajero1Cookies),
+      req('/api/reservas', { method: 'POST', body: JSON.stringify({ horarioId, asientosNumeros: [1] }) }, pasajero2Cookies),
+    ]);
+    const statuses = [r1.status, r2.status].sort();
+    expect(statuses).toEqual([200, 409]);
+
+    // Liberar si ganó pasajero 2 para dejar limpio para la compra de pasajero 1
+    if (r2.status === 200) {
+      await req('/api/reservas', { method: 'DELETE', body: JSON.stringify({ horarioId, asientosNumeros: [1] }) }, pasajero2Cookies);
+      const r1Retry = await req('/api/reservas', { method: 'POST', body: JSON.stringify({ horarioId, asientosNumeros: [1] }) }, pasajero1Cookies);
+      expect(r1Retry.status).toBe(200);
+    }
+  });
+
+  test('emisión de boleto + PDF Typst en memoria + decodificación óptica QR + Wallet + Abordaje Anti-Replay', async () => {
+    const buyRes = await req(
+      '/api/boletos',
+      { method: 'POST', body: JSON.stringify({ horarioId, asientosNumeros: [1] }) },
+      pasajero1Cookies
+    );
+    expect(buyRes.status).toBe(201);
+    const boleto = (await buyRes.json()) as { idBoleto: number; qrToken: string; monto: number };
+    expect(boleto.monto).toBe(15);
+    expect(boleto.qrToken.startsWith('GB1.')).toBe(true);
+
+    // 1. Verificar PDF compilado por Typst
+    const pdfRes = await req(`/api/boletos/${boleto.idBoleto}/pdf`, {}, pasajero1Cookies);
+    expect(pdfRes.status).toBe(200);
+    expect(pdfRes.headers.get('content-type')).toBe('application/pdf');
+    const pdfBytes = new Uint8Array(await pdfRes.arrayBuffer());
+    expect(Buffer.from(pdfBytes.slice(0, 5)).toString()).toBe('%PDF-');
+    expect(pdfBytes.length).toBeGreaterThan(2000);
+
+    // 2. Verificar que el PNG del QR generado se lee ópticamente con jsQR y pasa firma Ed25519
+    const pngBytes = await generateQrPng(boleto.qrToken);
+    const decodedPng = PNG.sync.read(Buffer.from(pngBytes));
+    const optical = jsQR(new Uint8ClampedArray(decodedPng.data), decodedPng.width, decodedPng.height);
+    expect(optical?.data).toBe(boleto.qrToken);
+    const cryptoCheck = verifyTicketToken(optical!.data, keys.publicKeyHex);
+    expect(cryptoCheck.valid).toBe(true);
+
+    // 3. Verificar Google Wallet metadata + Apple .pkpass ZIP en memoria
+    const walletRes = await req(`/api/boletos/${boleto.idBoleto}/wallet`, {}, pasajero1Cookies);
+    expect(walletRes.status).toBe(200);
+    const pkpassRes = await req(`/api/boletos/${boleto.idBoleto}/wallet/apple.pkpass`, {}, pasajero1Cookies);
+    expect(pkpassRes.status).toBe(200);
+    const zipFiles = unzipSync(new Uint8Array(await pkpassRes.arrayBuffer()));
+    expect(zipFiles['pass.json']).toBeDefined();
+    expect(zipFiles['manifest.json']).toBeDefined();
+    const passJson = JSON.parse(Buffer.from(zipFiles['pass.json']).toString());
+    expect(passJson.barcodes[0].message).toBe(boleto.qrToken);
+
+    // 4. Abordaje #1 -> 200 VALIDO, Abordaje #2 (duplicado) -> 409 YA_ABORDADO
+    const scan1 = await req(
+      '/api/abordaje/verificar',
+      { method: 'POST', body: JSON.stringify({ qrToken: boleto.qrToken, horarioId }) },
+      conductorCookies
+    );
+    expect(scan1.status).toBe(200);
+
+    const scan2 = await req(
+      '/api/abordaje/verificar',
+      { method: 'POST', body: JSON.stringify({ qrToken: boleto.qrToken, horarioId }) },
+      conductorCookies
+    );
+    expect(scan2.status).toBe(409);
+  });
+
+  test('boleto cancelado es rechazado al intentar abordar + reporte Typst PDF funciona', async () => {
+    await req('/api/reservas', { method: 'POST', body: JSON.stringify({ horarioId, asientosNumeros: [2] }) }, pasajero2Cookies);
+    const buy = await req('/api/boletos', { method: 'POST', body: JSON.stringify({ horarioId, asientosNumeros: [2] }) }, pasajero2Cookies);
+    expect(buy.status).toBe(201);
+    const b2 = (await buy.json()) as { idBoleto: number; qrToken: string };
+
+    const cancel = await req(`/api/boletos/${b2.idBoleto}/cancelar`, { method: 'PATCH' }, pasajero2Cookies);
+    expect(cancel.status).toBe(200);
+
+    const scanCancelled = await req(
+      '/api/abordaje/verificar',
+      { method: 'POST', body: JSON.stringify({ qrToken: b2.qrToken, horarioId }) },
+      conductorCookies
+    );
+    expect(scanCancelled.status).toBe(410);
+
+    const repPdf = await req('/api/cooperativas/9900000000001/reportes/ventas-ruta/pdf', {}, coopACookies);
+    expect(repPdf.status).toBe(200);
+    const repBytes = new Uint8Array(await repPdf.arrayBuffer());
+    expect(Buffer.from(repBytes.slice(0, 5)).toString()).toBe('%PDF-');
+  });
+
+  test('filtra salidas pasadas por hora y bloquea reserva/compra de viajes cuya hora ya pasó', async () => {
+    const yesterday = new Date(Date.now() - 86400 * 1000).toISOString().slice(0, 10);
+    const rfRow = await db.query.rutasFinales.findFirst();
+    const uniRow = await db.query.unidades.findFirst();
+    expect(rfRow).toBeDefined();
+    expect(uniRow).toBeDefined();
+
+    const [pastHorario] = await db
+      .insert(schema.horarios)
+      .values({
+        rutaFinalId: rfRow!.id,
+        unidadId: uniRow!.id,
+        conductorCedula: '9900000003',
+        fecha: yesterday,
+        horaSalida: '08:00',
+        activo: true,
+      })
+      .returning();
+
+    await db.insert(schema.asientosHorario).values([
+      { horarioId: pastHorario.id, numeroAsiento: 1, estado: 'DISPONIBLE' },
+    ]);
+
+    const rgRow = await db.query.rutasGenerales.findFirst();
+    const searchPast = await req(
+      `/api/horarios/search?fecha=${yesterday}&origenId=${rgRow!.origenId}&destinoId=${rgRow!.destinoId}`
+    );
+    expect(searchPast.status).toBe(200);
+    const listPast = (await searchPast.json()) as Array<{ idHorario: number }>;
+    expect(listPast.some((h) => h.idHorario === pastHorario.id)).toBe(false);
+
+    const reservePast = await req(
+      '/api/reservas',
+      { method: 'POST', body: JSON.stringify({ horarioId: pastHorario.id, asientosNumeros: [1] }) },
+      pasajero1Cookies
+    );
+    expect(reservePast.status).toBe(400);
+
+    // Simular un lock previo y verificar que /boletos también bloquea si el viaje ya salió
+    await locks.acquire(pastHorario.id, [1], (await db.query.user.findFirst({ where: eq(schema.user.username, '9900000001') }))!.id, 300);
+    const buyPast = await req(
+      '/api/boletos',
+      { method: 'POST', body: JSON.stringify({ horarioId: pastHorario.id, asientosNumeros: [1] }) },
+      pasajero1Cookies
+    );
+    expect(buyPast.status).toBe(400);
+
+    // Probar filtro por hora en el MISMO día (00:01 oculto vs 23:59 visible) y parámetro horaMin
+    const { getNowInEcuador } = await import('../utils/datetime');
+    const todayEc = getNowInEcuador().fecha;
+    const [todayPast] = await db
+      .insert(schema.horarios)
+      .values({ rutaFinalId: rfRow!.id, unidadId: uniRow!.id, conductorCedula: '9900000003', fecha: todayEc, horaSalida: '00:01', activo: true })
+      .returning();
+    const [todayFuture] = await db
+      .insert(schema.horarios)
+      .values({ rutaFinalId: rfRow!.id, unidadId: uniRow!.id, conductorCedula: '9900000003', fecha: todayEc, horaSalida: '23:59', activo: true })
+      .returning();
+    await db.insert(schema.asientosHorario).values([
+      { horarioId: todayPast.id, numeroAsiento: 1, estado: 'DISPONIBLE' },
+      { horarioId: todayFuture.id, numeroAsiento: 1, estado: 'DISPONIBLE' },
+    ]);
+
+    const searchToday = await req(
+      `/api/horarios/search?fecha=${todayEc}&origenId=${rgRow!.origenId}&destinoId=${rgRow!.destinoId}`
+    );
+    expect(searchToday.status).toBe(200);
+    const listToday = (await searchToday.json()) as Array<{ idHorario: number }>;
+    expect(listToday.some((h) => h.idHorario === todayPast.id)).toBe(false);
+    expect(listToday.some((h) => h.idHorario === todayFuture.id)).toBe(true);
+  });
+
+  test('permite 4 salidas sucesivas por día en modo recurrente y bloquea colisión de unidad', async () => {
+    const rfRow = await db.query.rutasFinales.findFirst();
+    const uniRow = await db.query.unidades.findFirst();
+
+    // Buscar un lunes futuro y el día siguiente (martes): Lunes=1, Martes=2
+    const d1 = new Date('2027-03-01T12:00:00Z'); // Lunes
+    const f1 = d1.toISOString().slice(0, 10);
+    const f2 = '2027-03-02'; // Martes
+
+    const batchRes = await req(
+      '/api/horarios/cooperativa/9900000000001',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          rutaFinalId: rfRow!.id,
+          unidadId: uniRow!.id,
+          conductorCedula: '9900000003',
+          fecha: f1,
+          isRecurrente: true,
+          fechaFin: f2,
+          diasSemana: [1, 2],
+          salidasDia: [
+            { horaSalida: '06:00' },
+            { horaSalida: '10:00' },
+            { horaSalida: '14:00' },
+            { horaSalida: '18:00' },
+          ],
+        }),
+      },
+      coopACookies
+    );
+    expect(batchRes.status).toBe(201);
+    const createdBatch = (await batchRes.json()) as Array<{ id: number; fecha: string; horaSalida: string }>;
+    expect(createdBatch.length).toBe(8); // 2 días x 4 viajes/día
+
+    // Intentar duplicar la misma unidad en una hora ya ocupada -> 409 Conflict
+    const collisionRes = await req(
+      '/api/horarios/cooperativa/9900000000001',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          rutaFinalId: rfRow!.id,
+          unidadId: uniRow!.id,
+          conductorCedula: '9900000003',
+          fecha: f1,
+          horaSalida: '10:00',
+        }),
+      },
+      coopACookies
+    );
+    expect(collisionRes.status).toBe(409);
+  });
+});

@@ -1,0 +1,19 @@
+{
+  "name": "gobuss-v2",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "bun --filter '*' dev",
+    "dev:api": "bun --filter @gobuss/api dev",
+    "dev:web": "bun --filter @gobuss/web dev",
+    "typecheck": "bun --filter '*' typecheck",
+    "test": "bun --filter @gobuss/shared test && bun --filter @gobuss/api test && bun --filter @gobuss/web test",
+    "build": "bun --filter @gobuss/shared build && bun --filter @gobuss/api build && bun --filter @gobuss/web build",
+    "db:push": "bun --filter @gobuss/api db:push",
+    "db:seed": "bun --filter @gobuss/api db:seed",
+    "deploy:web": "bun --filter @gobuss/web deploy"
+  }
+}

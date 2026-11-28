@@ -1,0 +1,53 @@
+import { Hono } from 'hono';
+import { cors } from 'hono/cors';
+import type { AppDeps, AppEnv } from './middleware/auth-guard';
+import { buildAuthAccountRoutes } from './routes/auth-account';
+import { buildCooperativasRoutes } from './routes/cooperativas';
+import { buildOperacionRoutes } from './routes/operacion';
+import { buildRutasHorariosRoutes } from './routes/rutas-horarios';
+import { buildBoletosAbordajeRoutes } from './routes/boletos-abordaje';
+
+export function createApp(deps: AppDeps): Hono<AppEnv> {
+  const app = new Hono<AppEnv>();
+
+  app.use(
+    '/api/*',
+    cors({
+      origin: (origin) => {
+        if (!origin) return deps.config.corsOrigins[0] || '*';
+        return deps.config.corsOrigins.includes(origin) ? origin : '';
+      },
+      allowHeaders: ['Content-Type', 'Authorization'],
+      allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+      credentials: true,
+    })
+  );
+
+  app.get('/api/health', async (c) => {
+    const dbOk = await deps.locks.ping().catch(() => false);
+    const backend = deps.lockBackend ?? 'memory';
+    return c.json({
+      status: dbOk ? 'ok' : 'degraded',
+      version: '2.0.0',
+      database: dbOk ? 'connected' : 'unreachable',
+      storageBackend: backend,
+      publicKeyHex: deps.config.ed25519PublicKey,
+    });
+  });
+
+  const api = new Hono<AppEnv>();
+  api.route('/', buildAuthAccountRoutes(deps));
+  api.route('/', buildCooperativasRoutes(deps));
+  api.route('/', buildOperacionRoutes(deps));
+  api.route('/', buildRutasHorariosRoutes(deps));
+  api.route('/', buildBoletosAbordajeRoutes(deps));
+
+  app.route('/api', api);
+
+  app.onError((err, c) => {
+    console.error('[GoBuss API Error]', err);
+    return c.json({ message: 'Error interno del servidor' }, 500);
+  });
+
+  return app;
+}

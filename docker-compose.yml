@@ -1,0 +1,75 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-gobuss_v2}
+      POSTGRES_USER: ${POSTGRES_USER:-gobuss}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD}
+    volumes:
+      - gobuss_v2_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-gobuss} -d ${POSTGRES_DB:-gobuss_v2}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - gobuss_v2_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    expose:
+      - "3000"
+    environment:
+      PORT: 3000
+      DATABASE_URL: postgres://${POSTGRES_USER:-gobuss}:${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-gobuss_v2}
+      REDIS_URL: redis://redis:6379
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Define BETTER_AUTH_SECRET}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://127.0.0.1:58081}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://127.0.0.1:58081}
+      ED25519_PRIVATE_KEY: ${ED25519_PRIVATE_KEY:?Define ED25519_PRIVATE_KEY}
+      ED25519_PUBLIC_KEY: ${ED25519_PUBLIC_KEY:-}
+      BREVO_API_KEY: ${BREVO_API_KEY:-}
+      GOBUSS_BOOTSTRAP_ADMIN: ${GOBUSS_BOOTSTRAP_ADMIN:-false}
+      GOBUSS_ADMIN_PASSWORD: ${GOBUSS_ADMIN_PASSWORD:-}
+      GOOGLE_WALLET_ISSUER_ID: ${GOOGLE_WALLET_ISSUER_ID:-}
+      GOOGLE_WALLET_CLIENT_EMAIL: ${GOOGLE_WALLET_CLIENT_EMAIL:-}
+      GOOGLE_WALLET_PRIVATE_KEY: ${GOOGLE_WALLET_PRIVATE_KEY:-}
+      APPLE_PASS_TYPE_ID: ${APPLE_PASS_TYPE_ID:-}
+      APPLE_TEAM_ID: ${APPLE_TEAM_ID:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:-/api}
+    ports:
+      - "${FRONTEND_PORT_MAPPING:-127.0.0.1:58081:80}"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  gobuss_v2_pg_data:
+  gobuss_v2_redis_data:

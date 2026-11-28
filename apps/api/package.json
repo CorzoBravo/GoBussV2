@@ -1,0 +1,40 @@
+{
+  "name": "@gobuss/api",
+  "version": "2.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "bun --watch src/index.ts",
+    "start": "bun src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "build": "bun build src/index.ts --outdir dist --target bun",
+    "db:push": "drizzle-kit push",
+    "db:generate": "drizzle-kit generate",
+    "db:ensure": "bun src/scripts/ensure-db.ts",
+    "db:seed": "bun src/db/seed-qa.ts"
+  },
+  "dependencies": {
+    "@gobuss/shared": "workspace:*",
+    "@myriaddreamin/typst-ts-node-compiler": "^0.6.1-rc5",
+    "better-auth": "^1.2.5",
+    "bullmq": "^5.45.1",
+    "drizzle-orm": "^0.41.0",
+    "fflate": "^0.8.2",
+    "hono": "^4.7.5",
+    "ioredis": "^5.6.0",
+    "jose": "^6.0.10",
+    "pdf-lib": "^1.17.1",
+    "postgres": "^3.4.5",
+    "qrcode": "^1.5.4",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.2.17",
+    "@types/bun": "^1.2.5",
+    "@types/qrcode": "^1.5.5",
+    "drizzle-kit": "^0.30.6",
+    "jsqr": "^1.4.0",
+    "pngjs": "^7.0.0",
+    "typescript": "^5.8.2"
+  }
+}

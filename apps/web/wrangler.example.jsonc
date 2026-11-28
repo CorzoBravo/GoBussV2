@@ -1,0 +1,30 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "gobuss-web",
+  "main": "../api/src/worker.ts",
+  "compatibility_date": "2026-11-28",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"],
+    "binding": "ASSETS"
+  },
+  "vars": {
+    "BETTER_AUTH_URL": "https://gobussec.com",
+    "CORS_ORIGIN": "https://gobussec.com",
+    "BREVO_SENDER_EMAIL": "info@gobussec.com",
+    "BREVO_SENDER_NAME": "GoBuss"
+  },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "<TU_HYPERDRIVE_ID>"
+    }
+  ],
+  "routes": [
+    {
+      "pattern": "gobussec.com",
+      "custom_domain": true
+    }
+  ]
+}
