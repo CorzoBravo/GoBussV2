@@ -9,7 +9,8 @@
     "test": "vitest run",
     "build": "tsc --noEmit -p tsconfig.app.json && vite build",
     "preview": "vite preview",
-    "deploy": "bun run build && wrangler deploy"
+    "deploy": "bun run build && wrangler deploy",
+    "cf-typegen": "wrangler types ../api/src/worker-configuration.d.ts"
   },
   "dependencies": {
     "@gobuss/shared": "workspace:*",

@@ -40,7 +40,15 @@ export class WorkerEmailQueue implements EmailQueueService {
           return;
         } catch (err) {
           if (attempt === 2) {
-            console.error('[WorkerEmailQueue] Falló envío Brevo:', err);
+            console.error(
+              JSON.stringify({
+                level: 'error',
+                event: 'worker_email_send_failed',
+                ticketId: data.ticket.idBoleto,
+                attempt,
+                error: err instanceof Error ? err.message : String(err),
+              })
+            );
           } else {
             await new Promise((r) => setTimeout(r, 400));
           }

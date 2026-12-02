@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
+import { secureHeaders } from 'hono/secure-headers';
 import type { AppDeps, AppEnv } from './middleware/auth-guard';
 import { buildAuthAccountRoutes } from './routes/auth-account';
 import { buildCooperativasRoutes } from './routes/cooperativas';
@@ -9,6 +10,14 @@ import { buildBoletosAbordajeRoutes } from './routes/boletos-abordaje';
 
 export function createApp(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
+
+  app.use(
+    '/api/*',
+    secureHeaders({
+      referrerPolicy: 'strict-origin-when-cross-origin',
+      crossOriginResourcePolicy: 'same-origin',
+    })
+  );
 
   app.use(
     '/api/*',
@@ -45,7 +54,16 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route('/api', api);
 
   app.onError((err, c) => {
-    console.error('[GoBuss API Error]', err);
+    console.error(
+      JSON.stringify({
+        level: 'error',
+        event: 'api_unhandled_error',
+        method: c.req.method,
+        path: c.req.path,
+        error: err instanceof Error ? err.message : String(err),
+        stack: err instanceof Error ? err.stack : undefined,
+      })
+    );
     return c.json({ message: 'Error interno del servidor' }, 500);
   });
 

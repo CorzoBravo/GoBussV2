@@ -1,10 +1,19 @@
 import { describe, expect, test } from 'bun:test';
 import { PGlite } from '@electric-sql/pglite';
+import { Hono } from 'hono';
 import { generateSigningKeyPair, signTicketPayload } from '@gobuss/shared';
+import { createApp } from '../app';
+import { createAuth } from '../auth';
+import { loadConfig } from '../config/env';
 import { createPgliteDb } from '../db';
 import { ensureSchema } from '../db/ensure-schema';
+import { createRateLimitMiddleware, type AppEnv } from '../middleware/auth-guard';
+import { SimulatedPaymentGateway } from '../services/payment-gateway';
 import { PostgresSeatLockManager } from '../services/postgres-seat-locks';
 import { workerPdfGenerator } from '../services/pdf-worker';
+import { RealtimeHub } from '../services/realtime-sse';
+import { MemorySeatLockManager } from '../services/seat-locks';
+import { WorkerEmailQueue } from '../services/worker-email-queue';
 
 describe('Cloudflare Worker adapters (PostgresSeatLockManager & pdf-lib)', () => {
   test('PostgresSeatLockManager gestiona locks atómicos, conflictos, TTL y rate limit en PostgreSQL', async () => {
@@ -107,5 +116,90 @@ describe('Cloudflare Worker adapters (PostgresSeatLockManager & pdf-lib)', () =>
     );
     expect(Buffer.from(reportPdf.subarray(0, 5)).toString('ascii')).toBe('%PDF-');
     expect(reportPdf.length).toBeGreaterThan(1000);
+  });
+
+  test('loadConfig exige ED25519_PRIVATE_KEY cuando requirePersistentSigningKey=true', () => {
+    const baseEnv = {
+      BETTER_AUTH_SECRET: 'worker-secret-test-minimum-32-characters!!',
+    };
+
+    expect(() => loadConfig(baseEnv, { requirePersistentSigningKey: true })).toThrow(
+      'ED25519_PRIVATE_KEY'
+    );
+
+    const keys = generateSigningKeyPair();
+    const cfg = loadConfig(
+      {
+        ...baseEnv,
+        ED25519_PRIVATE_KEY: keys.privateKeyHex,
+      },
+      { requirePersistentSigningKey: true }
+    );
+    expect(cfg.ed25519PrivateKey).toBe(keys.privateKeyHex);
+    expect(cfg.ed25519PublicKey).toBe(keys.publicKeyHex);
+  });
+
+  test('createRateLimitMiddleware prioriza cf-connecting-ip sobre x-forwarded-for', async () => {
+    const locks = new MemorySeatLockManager();
+    const app = new Hono<AppEnv>();
+    app.use('/test', createRateLimitMiddleware(locks, 'login', 1, 60));
+    app.get('/test', (c) => c.json({ ok: true }));
+
+    const first = await app.request('http://localhost/test', {
+      headers: {
+        'cf-connecting-ip': '198.51.100.10',
+        'x-forwarded-for': '203.0.113.1',
+      },
+    });
+    expect(first.status).toBe(200);
+
+    // Cambia x-forwarded-for intentando evadir el límite, pero mantiene cf-connecting-ip
+    const spoofed = await app.request('http://localhost/test', {
+      headers: {
+        'cf-connecting-ip': '198.51.100.10',
+        'x-forwarded-for': '203.0.113.99',
+      },
+    });
+    expect(spoofed.status).toBe(429);
+
+    // Otra IP real en cf-connecting-ip sí puede pasar
+    const otherUser = await app.request('http://localhost/test', {
+      headers: {
+        'cf-connecting-ip': '198.51.100.20',
+        'x-forwarded-for': '203.0.113.99',
+      },
+    });
+    expect(otherUser.status).toBe(200);
+  });
+
+  test('createApp incluye cabeceras de seguridad en respuestas de /api/*', async () => {
+    const pglite = new PGlite();
+    const db = createPgliteDb(pglite);
+    await ensureSchema(db);
+    const keys = generateSigningKeyPair();
+    const config = loadConfig({
+      NODE_ENV: 'test',
+      BETTER_AUTH_SECRET: 'test-only-better-auth-secret-minimum-32-chars!!',
+      ED25519_PRIVATE_KEY: keys.privateKeyHex,
+      ED25519_PUBLIC_KEY: keys.publicKeyHex,
+    });
+    const app = createApp({
+      db,
+      auth: createAuth(db, config),
+      config,
+      locks: new MemorySeatLockManager(),
+      realtime: new RealtimeHub(),
+      emailQueue: new WorkerEmailQueue(config, workerPdfGenerator, () => {}),
+      payment: new SimulatedPaymentGateway(),
+      pdf: workerPdfGenerator,
+      lockBackend: 'memory',
+    });
+
+    const res = await app.request('http://localhost/api/health');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(res.headers.get('x-frame-options')).toBe('SAMEORIGIN');
+    expect(res.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin');
+    expect(res.headers.get('strict-transport-security')).toContain('max-age=');
   });
 });

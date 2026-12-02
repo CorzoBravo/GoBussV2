@@ -8,18 +8,10 @@ import { PostgresSeatLockManager } from './services/postgres-seat-locks';
 import { RealtimeHub } from './services/realtime-sse';
 import { WorkerEmailQueue } from './services/worker-email-queue';
 
-export interface WorkerEnv {
-  HYPERDRIVE?: { connectionString: string };
-  ASSETS?: { fetch(request: Request): Promise<Response> };
+export interface WorkerEnv extends Env {
   DATABASE_URL?: string;
-  BETTER_AUTH_SECRET?: string;
-  BETTER_AUTH_URL?: string;
-  CORS_ORIGIN?: string;
-  ED25519_PRIVATE_KEY?: string;
   ED25519_PUBLIC_KEY?: string;
   BREVO_API_KEY?: string;
-  BREVO_SENDER_EMAIL?: string;
-  BREVO_SENDER_NAME?: string;
   GOOGLE_WALLET_ISSUER_ID?: string;
   GOOGLE_WALLET_CLIENT_EMAIL?: string;
   GOOGLE_WALLET_PRIVATE_KEY?: string;
@@ -28,25 +20,44 @@ export interface WorkerEnv {
   APPLE_ORG_NAME?: string;
 }
 
-interface WorkerExecutionContext {
-  waitUntil(promise: Promise<unknown>): void;
-  passThroughOnException(): void;
-  props: Record<string, unknown>;
+function isLocalOrigin(origin: string): boolean {
+  return origin.startsWith('http://localhost:') || origin.startsWith('http://127.0.0.1:');
 }
 
 function mergeCorsOrigins(configured: string | undefined, requestOrigin: string): string {
-  const set = new Set(
-    (configured || '')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean)
-  );
-  set.add(requestOrigin);
+  const list = (configured || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const set = new Set(list);
+  if (set.size === 0 || isLocalOrigin(requestOrigin)) {
+    set.add(requestOrigin);
+  }
   return Array.from(set).join(',');
 }
 
+function extractStringEnv(env: WorkerEnv): Record<string, string | undefined> {
+  return {
+    DATABASE_URL: env.DATABASE_URL,
+    BETTER_AUTH_SECRET: env.BETTER_AUTH_SECRET,
+    BETTER_AUTH_URL: env.BETTER_AUTH_URL,
+    CORS_ORIGIN: env.CORS_ORIGIN,
+    ED25519_PRIVATE_KEY: env.ED25519_PRIVATE_KEY,
+    ED25519_PUBLIC_KEY: env.ED25519_PUBLIC_KEY,
+    BREVO_API_KEY: env.BREVO_API_KEY,
+    BREVO_SENDER_EMAIL: env.BREVO_SENDER_EMAIL,
+    BREVO_SENDER_NAME: env.BREVO_SENDER_NAME,
+    GOOGLE_WALLET_ISSUER_ID: env.GOOGLE_WALLET_ISSUER_ID,
+    GOOGLE_WALLET_CLIENT_EMAIL: env.GOOGLE_WALLET_CLIENT_EMAIL,
+    GOOGLE_WALLET_PRIVATE_KEY: env.GOOGLE_WALLET_PRIVATE_KEY,
+    APPLE_PASS_TYPE_ID: env.APPLE_PASS_TYPE_ID,
+    APPLE_TEAM_ID: env.APPLE_TEAM_ID,
+    APPLE_ORG_NAME: env.APPLE_ORG_NAME,
+  };
+}
+
 export default {
-  async fetch(request: Request, env: WorkerEnv, ctx: WorkerExecutionContext): Promise<Response> {
+  async fetch(request, env, ctx): Promise<Response> {
     const url = new URL(request.url);
 
     if (!url.pathname.startsWith('/api')) {
@@ -58,6 +69,13 @@ export default {
 
     const connectionString = env.HYPERDRIVE?.connectionString || env.DATABASE_URL;
     if (!connectionString) {
+      console.error(
+        JSON.stringify({
+          level: 'error',
+          event: 'worker_missing_database_config',
+          path: url.pathname,
+        })
+      );
       return Response.json(
         { message: 'Base de datos no configurada (HYPERDRIVE / DATABASE_URL)' },
         { status: 503 }
@@ -65,11 +83,14 @@ export default {
     }
 
     const requestOrigin = url.origin;
-    const config = loadConfig({
-      ...(env as unknown as Record<string, string | undefined>),
-      BETTER_AUTH_URL: env.BETTER_AUTH_URL || requestOrigin,
-      CORS_ORIGIN: mergeCorsOrigins(env.CORS_ORIGIN, requestOrigin),
-    });
+    const config = loadConfig(
+      {
+        ...extractStringEnv(env),
+        BETTER_AUTH_URL: env.BETTER_AUTH_URL || requestOrigin,
+        CORS_ORIGIN: mergeCorsOrigins(env.CORS_ORIGIN, requestOrigin),
+      },
+      { requirePersistentSigningKey: true }
+    );
 
     const { db, close } = createPostgresDb(connectionString, {
       max: 5,
@@ -131,8 +152,18 @@ export default {
       ctx.waitUntil(close().catch(() => {}));
       return res;
     } catch (err) {
+      console.error(
+        JSON.stringify({
+          level: 'error',
+          event: 'worker_unhandled_error',
+          method: request.method,
+          path: url.pathname,
+          error: err instanceof Error ? err.message : String(err),
+          stack: err instanceof Error ? err.stack : undefined,
+        })
+      );
       ctx.waitUntil(close().catch(() => {}));
       throw err;
     }
   },
-};
+} satisfies ExportedHandler<WorkerEnv>;

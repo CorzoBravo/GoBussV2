@@ -22,7 +22,14 @@ export interface AppConfig {
   appleOrgName: string;
 }
 
-export function loadConfig(env: Record<string, string | undefined> = process.env): AppConfig {
+export interface LoadConfigOptions {
+  requirePersistentSigningKey?: boolean;
+}
+
+export function loadConfig(
+  env: Record<string, string | undefined> = process.env,
+  options: LoadConfigOptions = {}
+): AppConfig {
   const isTest = env.NODE_ENV === 'test' || env.BUN_ENV === 'test';
   const betterAuthSecret =
     env.BETTER_AUTH_SECRET ||
@@ -33,6 +40,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   }
 
   const { ED25519_PRIVATE_KEY: configuredPrivate, ED25519_PUBLIC_KEY: configuredPublic } = env;
+  if (options.requirePersistentSigningKey && !configuredPrivate) {
+    throw new Error('ED25519_PRIVATE_KEY debe definirse en producción para emitir boletos verificables');
+  }
+
   const edPair = configuredPrivate
     ? {
         privateKeyHex: configuredPrivate,

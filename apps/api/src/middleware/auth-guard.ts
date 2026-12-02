@@ -93,8 +93,9 @@ export function createRateLimitMiddleware(
 ): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const ip =
+      c.req.header('cf-connecting-ip')?.trim() ||
       c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ||
-      c.req.header('x-real-ip') ||
+      c.req.header('x-real-ip')?.trim() ||
       'local';
     const allowed = await locks.checkRateLimit(`${bucket}:${ip}`, maxAttempts, windowSeconds);
     if (!allowed) {
