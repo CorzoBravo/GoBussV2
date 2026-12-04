@@ -1,6 +1,6 @@
 import { and, eq, gt, inArray, lte, sql } from 'drizzle-orm';
 import { extractRows, schema, type AppDatabase } from '../db/pg';
-import type { SeatLockInfo, SeatLockManager } from './seat-locks-types';
+import { MAX_SEATS_PER_HOLDER, type SeatAcquireResult, type SeatLockInfo, type SeatLockManager } from './seat-locks-types';
 
 const DEFAULT_TTL_SEC = 900; // 15 minutos
 
@@ -11,13 +11,18 @@ export class PostgresSeatLockManager implements SeatLockManager {
     horarioId: number,
     seats: number[],
     holderId: string,
-    ttlSeconds: number = DEFAULT_TTL_SEC
-  ): Promise<{ ok: true } | { ok: false; conflictSeats: number[] }> {
-    if (seats.length === 0) return { ok: true };
+    ttlSeconds: number = DEFAULT_TTL_SEC,
+    maxSeatsPerHolder: number = MAX_SEATS_PER_HOLDER
+  ): Promise<SeatAcquireResult> {
+    const uniqueSeats = Array.from(new Set(seats));
+    if (uniqueSeats.length === 0) return { ok: true };
 
     return this.db.transaction(async (tx) => {
       const now = new Date();
       const expiresAt = new Date(now.getTime() + ttlSeconds * 1000);
+
+      // Serializa reservas concurrentes sobre el mismo horario para hacer atómico el tope por usuario
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(${horarioId})`);
 
       await tx
         .delete(schema.seatLocks)
@@ -26,25 +31,34 @@ export class PostgresSeatLockManager implements SeatLockManager {
       const existing = await tx
         .select()
         .from(schema.seatLocks)
-        .where(
-          and(
-            eq(schema.seatLocks.horarioId, horarioId),
-            inArray(schema.seatLocks.numeroAsiento, seats)
-          )
-        );
+        .where(eq(schema.seatLocks.horarioId, horarioId));
 
+      const seatSet = new Set(uniqueSeats);
       const conflictSeats = existing
-        .filter((row) => row.holderId !== holderId)
+        .filter((row) => seatSet.has(row.numeroAsiento) && row.holderId !== holderId)
         .map((row) => row.numeroAsiento);
 
       if (conflictSeats.length > 0) {
         return { ok: false as const, conflictSeats };
       }
 
+      const holderSeats = new Set<number>(
+        existing.filter((row) => row.holderId === holderId).map((row) => row.numeroAsiento)
+      );
+      for (const seat of uniqueSeats) holderSeats.add(seat);
+      if (holderSeats.size > maxSeatsPerHolder) {
+        return {
+          ok: false as const,
+          conflictSeats: [] as [],
+          limitExceeded: true as const,
+          maxSeats: maxSeatsPerHolder,
+        };
+      }
+
       await tx
         .insert(schema.seatLocks)
         .values(
-          seats.map((numeroAsiento) => ({
+          uniqueSeats.map((numeroAsiento) => ({
             horarioId,
             numeroAsiento,
             holderId,

@@ -151,6 +151,14 @@ export function buildAuthAccountRoutes(deps: AppDeps): Hono<AppEnv> {
 
   // Better Auth endpoint handler (sign-in/username, sign-out, get-session, etc.)
   app.use('/auth/*', authRateLimit);
+  app.all('/auth/sign-up/*', (c) =>
+    c.json(
+      {
+        message: 'Registro directo deshabilitado. Utiliza /api/registro/pasajero.',
+      },
+      403
+    )
+  );
   app.all('/auth/*', (c) => deps.auth.handler(c.req.raw));
 
   return app;

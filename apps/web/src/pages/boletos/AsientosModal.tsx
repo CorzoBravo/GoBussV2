@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, CheckCircle2, Radio, ShoppingCart, Ticket, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '../../services/api';
-import { useAuth } from '../../context/AuthProvider';
 import { ErrorBanner } from '../../components/PageState';
 import { formatCurrencyEC, formatTripDateShort } from '../../utils/format';
 
@@ -10,7 +9,7 @@ interface Asiento {
   id: number;
   numeroAsiento: number;
   estado: 'DISPONIBLE' | 'RESERVADO' | 'OCUPADO' | 'ABORDADO';
-  holderId: string | null;
+  esMio: boolean;
   tiempoRestanteSegundos: number | null;
 }
 
@@ -31,7 +30,6 @@ interface Props {
 }
 
 export const AsientosModal = ({ isOpen, onClose, horarioId }: Props) => {
-  const { user } = useAuth();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [asientos, setAsientos] = useState<Asiento[]>([]);
   const [horario, setHorario] = useState<HorarioDetalle | null>(null);
@@ -133,7 +131,7 @@ export const AsientosModal = ({ isOpen, onClose, horarioId }: Props) => {
   if (!isOpen) return null;
 
   const toggleSeat = async (seat: Asiento) => {
-    const isMine = selectedNums.includes(seat.numeroAsiento) || (seat.estado === 'RESERVADO' && seat.holderId === user?.id);
+    const isMine = selectedNums.includes(seat.numeroAsiento) || (seat.estado === 'RESERVADO' && seat.esMio);
     if (isMine) {
       try {
         await apiFetch('/reservas', {
@@ -151,8 +149,12 @@ export const AsientosModal = ({ isOpen, onClose, horarioId }: Props) => {
       toast.error('Este asiento no está disponible');
       return;
     }
-    if (selectedNums.length >= 5) {
-      toast.info('Máximo 5 asientos por compra');
+    const heldCount = new Set([
+      ...selectedNums,
+      ...asientos.filter((a) => a.estado === 'RESERVADO' && a.esMio).map((a) => a.numeroAsiento),
+    ]).size;
+    if (heldCount >= 4) {
+      toast.info('Máximo 4 asientos por compra');
       return;
     }
 
@@ -337,7 +339,7 @@ export const AsientosModal = ({ isOpen, onClose, horarioId }: Props) => {
               </div>
               <div className="grid grid-cols-4 gap-3 max-w-[260px]">
                 {asientos.map((a, idx) => {
-                  const isMine = selectedNums.includes(a.numeroAsiento) || (a.estado === 'RESERVADO' && a.holderId === user?.id);
+                  const isMine = selectedNums.includes(a.numeroAsiento) || (a.estado === 'RESERVADO' && a.esMio);
                   const blocked = !isMine && a.estado !== 'DISPONIBLE';
                   const aisle = (idx + 1) % 4 === 2;
                   const stateLabel = isMine ? 'seleccionado por ti' : blocked ? 'ocupado' : 'disponible';
@@ -400,6 +402,7 @@ export const AsientosModal = ({ isOpen, onClose, horarioId }: Props) => {
                 <div className="text-lg font-black text-brand-700 tabular-nums">
                   Total: {formatCurrencyEC(totalEstimado)}
                 </div>
+                <p className="text-xs text-surface-600">Máximo 4 asientos por compra.</p>
               </div>
               <button
                 type="button"

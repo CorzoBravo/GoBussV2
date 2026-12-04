@@ -1,4 +1,4 @@
-import type { SeatLockInfo, SeatLockManager } from './seat-locks-types';
+import { MAX_SEATS_PER_HOLDER, type SeatAcquireResult, type SeatLockInfo, type SeatLockManager } from './seat-locks-types';
 
 const DEFAULT_TTL_SEC = 900;
 
@@ -6,8 +6,9 @@ export interface SeatRoomStub {
   acquire(
     seats: number[],
     holderId: string,
-    ttlSeconds: number
-  ): Promise<{ ok: true } | { ok: false; conflictSeats: number[] }>;
+    ttlSeconds: number,
+    maxSeatsPerHolder?: number
+  ): Promise<SeatAcquireResult>;
   release(seats: number[], holderId: string): Promise<void>;
   forceRelease(seats: number[]): Promise<void>;
   verifyOwnership(
@@ -35,9 +36,10 @@ export class DurableSeatLockManager implements SeatLockManager {
     horarioId: number,
     seats: number[],
     holderId: string,
-    ttlSeconds: number = DEFAULT_TTL_SEC
-  ): Promise<{ ok: true } | { ok: false; conflictSeats: number[] }> {
-    return this.room(horarioId).acquire(seats, holderId, ttlSeconds);
+    ttlSeconds: number = DEFAULT_TTL_SEC,
+    maxSeatsPerHolder: number = MAX_SEATS_PER_HOLDER
+  ): Promise<SeatAcquireResult> {
+    return this.room(horarioId).acquire(seats, holderId, ttlSeconds, maxSeatsPerHolder);
   }
 
   release(horarioId: number, seats: number[], holderId: string): Promise<void> {

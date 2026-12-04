@@ -25,6 +25,7 @@ export function buildBoletosAbordajeRoutes(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   const authMw = createAuthMiddleware(deps);
   const reserveLimiter = createRateLimitMiddleware(deps.locks, 'reserve', 40, 60);
+  const boletoLimiter = createRateLimitMiddleware(deps.locks, 'boletos', 20, 60);
 
   // ==========================================
   // RESERVAS TEMPORALES EN REDIS (TTL 15m + SSE)
@@ -72,9 +73,17 @@ export function buildBoletosAbordajeRoutes(deps: AppDeps): Hono<AppEnv> {
       );
     }
 
-    // Lock atómico Lua en Redis (todo-o-nada)
+    // Lock atómico (Durable Object / Postgres / Redis) con tope de asientos por pasajero
     const lockRes = await deps.locks.acquire(horarioId, asientosNumeros, u.id, 900);
     if (!lockRes.ok) {
+      if (lockRes.limitExceeded) {
+        return c.json(
+          {
+            message: `Solo puedes mantener hasta ${lockRes.maxSeats} asientos reservados simultáneamente en este horario`,
+          },
+          400
+        );
+      }
       return c.json(
         {
           message: `El asiento ${lockRes.conflictSeats.join(', ')} está reservado temporalmente por otro pasajero`,
@@ -116,7 +125,7 @@ export function buildBoletosAbordajeRoutes(deps: AppDeps): Hono<AppEnv> {
   // ==========================================
   // COMPRA SIMULADA + EMISIÓN QR Ed25519 + PDF TYPST + BREVO QUEUE
   // ==========================================
-  app.post('/boletos', authMw, requireRoles('USUARIO'), async (c) => {
+  app.post('/boletos', authMw, boletoLimiter, requireRoles('USUARIO'), async (c) => {
     const u = c.get('currentUser');
     const parsed = BoletoCreateSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ message: parsed.error.issues[0]?.message || 'Datos inválidos' }, 400);

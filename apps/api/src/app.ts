@@ -16,6 +16,12 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     secureHeaders({
       referrerPolicy: 'strict-origin-when-cross-origin',
       crossOriginResourcePolicy: 'same-origin',
+      contentSecurityPolicy: {
+        defaultSrc: ["'none'"],
+        frameAncestors: ["'none'"],
+        baseUri: ["'none'"],
+        formAction: ["'none'"],
+      },
     })
   );
 
@@ -23,7 +29,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
     '/api/*',
     cors({
       origin: (origin) => {
-        if (!origin) return deps.config.corsOrigins[0] || '*';
+        if (!origin) return '';
         return deps.config.corsOrigins.includes(origin) ? origin : '';
       },
       allowHeaders: ['Content-Type', 'Authorization'],

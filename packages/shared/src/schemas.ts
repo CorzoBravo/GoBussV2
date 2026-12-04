@@ -176,14 +176,22 @@ export const HorarioCreateSchema = z
     }
   });
 
+export const MAX_SEATS_PER_BOOKING = 4;
+
+const AsientosNumerosSchema = z
+  .array(z.number().int().positive())
+  .min(1, 'Selecciona al menos un asiento')
+  .max(MAX_SEATS_PER_BOOKING, `Máximo ${MAX_SEATS_PER_BOOKING} asientos por reserva`)
+  .refine((arr) => new Set(arr).size === arr.length, 'No puedes repetir números de asiento');
+
 export const ReservaAsientosSchema = z.object({
   horarioId: z.number().int().positive(),
-  asientosNumeros: z.array(z.number().int().positive()).min(1).max(5),
+  asientosNumeros: AsientosNumerosSchema,
 });
 
 export const BoletoCreateSchema = z.object({
   horarioId: z.number().int().positive(),
-  asientosNumeros: z.array(z.number().int().positive()).min(1).max(5),
+  asientosNumeros: AsientosNumerosSchema,
   idempotencyKey: z.string().trim().min(8).max(80).optional(),
 });
 

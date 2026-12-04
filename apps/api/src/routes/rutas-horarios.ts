@@ -11,6 +11,7 @@ import {
 import { extractRows, schema } from '../db/pg';
 import {
   createAuthMiddleware,
+  createRateLimitMiddleware,
   ensureCoopAccess,
   requireRoles,
   type AppDeps,
@@ -49,9 +50,15 @@ function deriveServiceType(capacidad: number): 'VIP Cama' | 'Semi-Cama' | 'Ejecu
   return 'Ejecutivo';
 }
 
+async function resolveOptionalUserId(deps: AppDeps, headers: Headers): Promise<string | null> {
+  const session = await deps.auth.api.getSession({ headers }).catch(() => null);
+  return session?.user?.id ?? null;
+}
+
 export function buildRutasHorariosRoutes(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   const authMw = createAuthMiddleware(deps);
+  const sseLimiter = createRateLimitMiddleware(deps.locks, 'seats-stream', 30, 60);
 
   // ==========================================
   // CIUDADES & RUTAS (Público lectura / Admin escritura)
@@ -565,15 +572,17 @@ export function buildRutasHorariosRoutes(deps: AppDeps): Hono<AppEnv> {
 
   app.get('/horarios/:id/asientos', async (c) => {
     const id = Number(c.req.param('id'));
-    const seats = await getHorarioSeatsSnapshot(deps, id);
+    const currentUserId = await resolveOptionalUserId(deps, c.req.raw.headers);
+    const seats = await getHorarioSeatsSnapshot(deps, id, currentUserId);
     return c.json(seats);
   });
 
   // Stream SSE en tiempo real para el mapa de asientos
-  app.get('/horarios/:id/asientos/stream', async (c) => {
+  app.get('/horarios/:id/asientos/stream', sseLimiter, async (c) => {
     const horarioId = Number(c.req.param('id'));
+    const currentUserId = await resolveOptionalUserId(deps, c.req.raw.headers);
     return streamSSE(c, async (stream) => {
-      const initial = await getHorarioSeatsSnapshot(deps, horarioId);
+      const initial = await getHorarioSeatsSnapshot(deps, horarioId, currentUserId);
       let lastSerialized = JSON.stringify(initial);
       await stream.writeSSE({
         event: 'snapshot',
@@ -603,7 +612,7 @@ export function buildRutasHorariosRoutes(deps: AppDeps): Hono<AppEnv> {
           if (closed) break;
 
           try {
-            const snapshot = await getHorarioSeatsSnapshot(deps, horarioId);
+            const snapshot = await getHorarioSeatsSnapshot(deps, horarioId, currentUserId);
             const serialized = JSON.stringify(snapshot);
             if (serialized !== lastSerialized) {
               lastSerialized = serialized;
@@ -622,7 +631,7 @@ export function buildRutasHorariosRoutes(deps: AppDeps): Hono<AppEnv> {
       }
 
       const unsubscribe = deps.realtime.subscribe(horarioId, async (evt) => {
-        const snapshot = await getHorarioSeatsSnapshot(deps, horarioId);
+        const snapshot = await getHorarioSeatsSnapshot(deps, horarioId, currentUserId);
         await stream.writeSSE({
           event: 'seat_update',
           data: JSON.stringify({ event: evt, asientos: snapshot }),
@@ -648,7 +657,11 @@ export function buildRutasHorariosRoutes(deps: AppDeps): Hono<AppEnv> {
   return app;
 }
 
-export async function getHorarioSeatsSnapshot(deps: AppDeps, horarioId: number) {
+export async function getHorarioSeatsSnapshot(
+  deps: AppDeps,
+  horarioId: number,
+  currentUserId: string | null = null
+) {
   const rows = await deps.db
     .select()
     .from(schema.asientosHorario)
@@ -666,7 +679,7 @@ export async function getHorarioSeatsSnapshot(deps: AppDeps, horarioId: number) 
       numeroAsiento: row.numeroAsiento,
       estado: effectiveEstado,
       boletoId: row.boletoId,
-      holderId: lock?.holderId ?? null,
+      esMio: Boolean(currentUserId && lock && lock.holderId === currentUserId),
       tiempoRestanteSegundos: lock?.ttlSeconds ?? null,
     };
   });

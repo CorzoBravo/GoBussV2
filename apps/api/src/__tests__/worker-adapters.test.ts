@@ -14,6 +14,7 @@ import { SimulatedPaymentGateway } from '../services/payment-gateway';
 import { PostgresSeatLockManager } from '../services/postgres-seat-locks';
 import { workerPdfGenerator } from '../services/pdf-worker';
 import { RealtimeHub } from '../services/realtime-sse';
+import { MAX_SEATS_PER_HOLDER } from '../services/seat-locks-types';
 import { MemorySeatLockManager } from '../services/seat-locks';
 import { WorkerEmailQueue } from '../services/worker-email-queue';
 
@@ -56,6 +57,17 @@ describe('Cloudflare Worker adapters (PostgresSeatLockManager & pdf-lib)', () =>
 
     await locks.forceRelease(7, [2, 3]);
     expect((await locks.getLocksForHorario(7)).size).toBe(0);
+
+    // Tope atómico anti-acaparamiento de 4 asientos por pasajero en Postgres
+    expect(await locks.acquire(8, [1, 2], 'user-a', 120)).toEqual({ ok: true });
+    expect(await locks.acquire(8, [3, 4], 'user-a', 120)).toEqual({ ok: true });
+    expect(await locks.acquire(8, [5], 'user-a', 120)).toEqual({
+      ok: false,
+      conflictSeats: [],
+      limitExceeded: true,
+      maxSeats: 4,
+    });
+    expect(await locks.acquire(8, [5, 6, 7, 8], 'user-b', 120)).toEqual({ ok: true });
 
     // Rate limit
     expect(await locks.checkRateLimit('auth:1.2.3.4', 2, 60)).toBe(true);
@@ -203,6 +215,9 @@ describe('Cloudflare Worker adapters (PostgresSeatLockManager & pdf-lib)', () =>
     expect(res.headers.get('x-frame-options')).toBe('SAMEORIGIN');
     expect(res.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin');
     expect(res.headers.get('strict-transport-security')).toContain('max-age=');
+    expect(res.headers.get('content-security-policy')).toContain("default-src 'none'");
+    expect(res.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+    expect(res.headers.get('access-control-allow-origin')).not.toBe('*');
   });
 
   test('DurableSeatLockManager coordina locks por horarioId sobre SeatRoomNamespace', async () => {
@@ -218,15 +233,24 @@ describe('Cloudflare Worker adapters (PostgresSeatLockManager & pdf-lib)', () =>
           }
         };
         return {
-          async acquire(seats, holderId, ttlSeconds) {
+          async acquire(seats, holderId, ttlSeconds, maxSeatsPerHolder = MAX_SEATS_PER_HOLDER) {
             purge();
-            const conflicts = seats.filter((s) => {
+            const uniqueSeats = Array.from(new Set(seats));
+            const conflicts = uniqueSeats.filter((s) => {
               const cur = store.get(s);
               return cur && cur.holderId !== holderId;
             });
             if (conflicts.length > 0) return { ok: false, conflictSeats: conflicts };
+            const holderSeats = new Set<number>();
+            for (const [seatNum, info] of store.entries()) {
+              if (info.holderId === holderId) holderSeats.add(seatNum);
+            }
+            for (const s of uniqueSeats) holderSeats.add(s);
+            if (holderSeats.size > maxSeatsPerHolder) {
+              return { ok: false, conflictSeats: [], limitExceeded: true, maxSeats: maxSeatsPerHolder };
+            }
             const expiresAt = Date.now() + ttlSeconds * 1000;
-            for (const s of seats) store.set(s, { holderId, expiresAt });
+            for (const s of uniqueSeats) store.set(s, { holderId, expiresAt });
             return { ok: true };
           },
           async release(seats, holderId) {
@@ -269,6 +293,20 @@ describe('Cloudflare Worker adapters (PostgresSeatLockManager & pdf-lib)', () =>
     expect((await locks.getLocksForHorario(55)).has(3)).toBe(false);
     await locks.forceRelease(55, [4]);
     expect((await locks.getLocksForHorario(55)).size).toBe(0);
+
+    // Límite acumulado de 4 asientos por usuario en Durable Object
+    expect(await locks.acquire(56, [1, 2], 'u1', 300)).toEqual({ ok: true });
+    expect(await locks.acquire(56, [3, 4], 'u1', 300)).toEqual({ ok: true });
+    // Renovar un asiento ya propio no duplica cuenta
+    expect(await locks.acquire(56, [2], 'u1', 300)).toEqual({ ok: true });
+    expect(await locks.acquire(56, [5], 'u1', 300)).toEqual({
+      ok: false,
+      conflictSeats: [],
+      limitExceeded: true,
+      maxSeats: 4,
+    });
+    await locks.release(56, [1], 'u1');
+    expect(await locks.acquire(56, [5], 'u1', 300)).toEqual({ ok: true });
   });
 
   test('WorkerEmailQueue persiste correos en email_outbox y reintenta en processPendingRetries', async () => {

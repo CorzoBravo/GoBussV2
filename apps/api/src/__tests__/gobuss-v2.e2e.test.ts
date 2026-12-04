@@ -451,4 +451,115 @@ describe('GoBuss v2 E2E (Better Auth + Redis Locks + Typst + QR Ed25519 + Wallet
     );
     expect(collisionRes.status).toBe(409);
   });
+
+  test('seguridad: bloquea sign-up directo, oculta holderId, limita a 4 asientos acumulados y valida fechas de reportes', async () => {
+    // 1. Bloqueo de registro directo Better Auth con inyección de privilegios
+    const directSignUp = await req('/api/auth/sign-up/email', {
+      method: 'POST',
+      body: JSON.stringify({
+        email: 'atacante@test.ec',
+        password: 'Password123!',
+        name: 'Atacante',
+        username: 'atacante01',
+        role: 'ADMIN',
+        cooperativaRuc: '9900000000001',
+      }),
+    });
+    expect(directSignUp.status).toBe(403);
+
+    // 2. Esquema rechaza >4 asientos y asientos duplicados
+    const overLimitSingle = await req(
+      '/api/reservas',
+      { method: 'POST', body: JSON.stringify({ horarioId, asientosNumeros: [3, 4, 5, 6, 7] }) },
+      pasajero1Cookies
+    );
+    expect(overLimitSingle.status).toBe(400);
+
+    const duplicatedSeats = await req(
+      '/api/reservas',
+      { method: 'POST', body: JSON.stringify({ horarioId, asientosNumeros: [3, 3] }) },
+      pasajero1Cookies
+    );
+    expect(duplicatedSeats.status).toBe(400);
+
+    // 3. Anti-acaparamiento secuencial: 2 + 2 permitidos, el 5.º asiento bloqueado
+    const rFirst = await req(
+      '/api/reservas',
+      { method: 'POST', body: JSON.stringify({ horarioId, asientosNumeros: [3, 4] }) },
+      pasajero1Cookies
+    );
+    expect(rFirst.status).toBe(200);
+
+    const rSecond = await req(
+      '/api/reservas',
+      { method: 'POST', body: JSON.stringify({ horarioId, asientosNumeros: [5, 6] }) },
+      pasajero1Cookies
+    );
+    expect(rSecond.status).toBe(200);
+
+    const rFifth = await req(
+      '/api/reservas',
+      { method: 'POST', body: JSON.stringify({ horarioId, asientosNumeros: [7] }) },
+      pasajero1Cookies
+    );
+    expect(rFifth.status).toBe(400);
+
+    const buyFive = await req(
+      '/api/boletos',
+      { method: 'POST', body: JSON.stringify({ horarioId, asientosNumeros: [3, 4, 5, 6, 7] }) },
+      pasajero1Cookies
+    );
+    expect(buyFive.status).toBe(400);
+
+    // 4. Privacidad en snapshot de asientos: nunca expone holderId y solo marca esMio al dueño
+    const snapAnonRes = await req(`/api/horarios/${horarioId}/asientos`);
+    expect(snapAnonRes.status).toBe(200);
+    const snapAnon = (await snapAnonRes.json()) as Array<Record<string, unknown>>;
+    expect(snapAnon.every((s) => !('holderId' in s))).toBe(true);
+    const seat3Anon = snapAnon.find((s) => s.numeroAsiento === 3);
+    expect(seat3Anon?.estado).toBe('RESERVADO');
+    expect(seat3Anon?.esMio).toBe(false);
+
+    const snapOwnerRes = await req(`/api/horarios/${horarioId}/asientos`, {}, pasajero1Cookies);
+    expect(snapOwnerRes.status).toBe(200);
+    const snapOwner = (await snapOwnerRes.json()) as Array<Record<string, unknown>>;
+    expect(snapOwner.every((s) => !('holderId' in s))).toBe(true);
+    expect(snapOwner.find((s) => s.numeroAsiento === 3)?.esMio).toBe(true);
+
+    const snapOtherRes = await req(`/api/horarios/${horarioId}/asientos`, {}, pasajero2Cookies);
+    expect(snapOtherRes.status).toBe(200);
+    const snapOther = (await snapOtherRes.json()) as Array<Record<string, unknown>>;
+    expect(snapOther.every((s) => !('holderId' in s))).toBe(true);
+    expect(snapOther.find((s) => s.numeroAsiento === 3)?.esMio).toBe(false);
+
+    // Liberar los 4 asientos al terminar
+    const relRes = await req(
+      '/api/reservas',
+      { method: 'DELETE', body: JSON.stringify({ horarioId, asientosNumeros: [3, 4, 5, 6] }) },
+      pasajero1Cookies
+    );
+    expect(relRes.status).toBe(200);
+
+    // 5. Validación de fechas en reportes de cooperativa
+    const badDateFormat = await req(
+      '/api/cooperativas/9900000000001/reportes/ventas-fecha?inicio=invalid&fin=2026-12-31',
+      {},
+      coopACookies
+    );
+    expect(badDateFormat.status).toBe(400);
+
+    const invertedRange = await req(
+      '/api/cooperativas/9900000000001/reportes/ocupacion-horario?inicio=2026-12-31&fin=2026-01-01',
+      {},
+      coopACookies
+    );
+    expect(invertedRange.status).toBe(400);
+
+    const validRange = await req(
+      '/api/cooperativas/9900000000001/reportes/ventas-fecha?inicio=2026-01-01&fin=2026-12-31',
+      {},
+      coopACookies
+    );
+    expect(validRange.status).toBe(200);
+  });
 });

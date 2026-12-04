@@ -19,16 +19,16 @@ export function createAuth(db: AppDatabase, config: AppConfig) {
     }),
     emailAndPassword: {
       enabled: true,
-      minPasswordLength: 6,
+      minPasswordLength: 8,
       maxPasswordLength: 72,
     },
     user: {
       additionalFields: {
-        cooperativaRuc: { type: 'string', required: false, input: true },
-        cedula: { type: 'string', required: false, input: true },
-        celular: { type: 'string', required: false, input: true },
-        mustChangePassword: { type: 'boolean', required: false, defaultValue: false, input: true },
-        temporaryUntil: { type: 'date', required: false, input: true },
+        cooperativaRuc: { type: 'string', required: false, input: false },
+        cedula: { type: 'string', required: false, input: false },
+        celular: { type: 'string', required: false, input: false },
+        mustChangePassword: { type: 'boolean', required: false, defaultValue: false, input: false },
+        temporaryUntil: { type: 'date', required: false, input: false },
       },
     },
     session: {
@@ -36,6 +36,13 @@ export function createAuth(db: AppDatabase, config: AppConfig) {
       updateAge: 60 * 60 * 24, // rotación diaria
       cookieCache: {
         enabled: false, // Garantiza validación de estado/ban/clave temporal en cada petición
+      },
+    },
+    advanced: {
+      defaultCookieAttributes: {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: config.betterAuthUrl.startsWith('https://'),
       },
     },
     plugins: [

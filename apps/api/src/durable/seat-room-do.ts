@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import type { SeatLockInfo } from '../services/seat-locks-types';
+import { MAX_SEATS_PER_HOLDER, type SeatAcquireResult, type SeatLockInfo } from '../services/seat-locks-types';
 
 interface SeatLockRow extends Record<string, SqlStorageValue> {
   seat_number: number;
@@ -39,19 +39,21 @@ export class SeatRoomDO extends DurableObject<Env> {
   async acquire(
     seats: number[],
     holderId: string,
-    ttlSeconds: number
-  ): Promise<{ ok: true } | { ok: false; conflictSeats: number[] }> {
-    if (seats.length === 0) return { ok: true };
+    ttlSeconds: number,
+    maxSeatsPerHolder: number = MAX_SEATS_PER_HOLDER
+  ): Promise<SeatAcquireResult> {
+    const uniqueSeats = Array.from(new Set(seats));
+    if (uniqueSeats.length === 0) return { ok: true };
 
     const nowMs = Date.now();
     const expiresAt = nowMs + ttlSeconds * 1000;
 
-    const outcome = this.ctx.storage.transactionSync(() => {
+    const outcome: SeatAcquireResult = this.ctx.storage.transactionSync(() => {
       this.purgeExpired(nowMs);
       const existing = this.ctx.storage.sql
         .exec<SeatLockRow>('SELECT seat_number, holder_id, expires_at FROM seat_locks')
         .toArray();
-      const seatSet = new Set(seats);
+      const seatSet = new Set(uniqueSeats);
       const conflictSeats = existing
         .filter((r) => seatSet.has(Number(r.seat_number)) && String(r.holder_id) !== holderId)
         .map((r) => Number(r.seat_number));
@@ -60,7 +62,20 @@ export class SeatRoomDO extends DurableObject<Env> {
         return { ok: false as const, conflictSeats };
       }
 
-      for (const seat of seats) {
+      const holderSeats = new Set<number>(
+        existing.filter((r) => String(r.holder_id) === holderId).map((r) => Number(r.seat_number))
+      );
+      for (const seat of uniqueSeats) holderSeats.add(seat);
+      if (holderSeats.size > maxSeatsPerHolder) {
+        return {
+          ok: false as const,
+          conflictSeats: [] as [],
+          limitExceeded: true as const,
+          maxSeats: maxSeatsPerHolder,
+        };
+      }
+
+      for (const seat of uniqueSeats) {
         this.ctx.storage.sql.exec(
           `INSERT INTO seat_locks (seat_number, holder_id, expires_at)
            VALUES (?, ?, ?)

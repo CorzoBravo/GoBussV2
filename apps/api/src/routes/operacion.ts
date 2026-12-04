@@ -17,6 +17,23 @@ import {
   type AppEnv,
 } from '../middleware/auth-guard';
 
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function parseDateRange(
+  inicioRaw: string | undefined,
+  finRaw: string | undefined
+): { ok: true; inicio: string; fin: string } | { ok: false; message: string } {
+  const inicio = inicioRaw?.trim() || '2020-01-01';
+  const fin = finRaw?.trim() || '2099-12-31';
+  if (!ISO_DATE_RE.test(inicio) || !ISO_DATE_RE.test(fin)) {
+    return { ok: false, message: 'Formato de fecha inválido. Usa YYYY-MM-DD.' };
+  }
+  if (inicio > fin) {
+    return { ok: false, message: 'La fecha de inicio no puede ser mayor que la fecha fin.' };
+  }
+  return { ok: true, inicio, fin };
+}
+
 export function buildOperacionRoutes(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   const authMw = createAuthMiddleware(deps);
@@ -342,8 +359,9 @@ export function buildOperacionRoutes(deps: AppDeps): Hono<AppEnv> {
     const denied = ensureCoopAccess(c, ruc);
     if (denied) return denied;
 
-    const inicio = c.req.query('inicio') || '2020-01-01';
-    const fin = c.req.query('fin') || '2099-12-31';
+    const range = parseDateRange(c.req.query('inicio'), c.req.query('fin'));
+    if (!range.ok) return c.json({ message: range.message }, 400);
+    const { inicio, fin } = range;
 
     const rows = await deps.db
       .select({
@@ -373,11 +391,9 @@ export function buildOperacionRoutes(deps: AppDeps): Hono<AppEnv> {
     const denied = ensureCoopAccess(c, ruc);
     if (denied) return denied;
 
-    const inicio = c.req.query('inicio') || '2020-01-01';
-    const fin = c.req.query('fin') || '2099-12-31';
-
-    const origenCity = deps.db.$with('origen_c').as(deps.db.select().from(schema.ciudades));
-    void origenCity;
+    const range = parseDateRange(c.req.query('inicio'), c.req.query('fin'));
+    if (!range.ok) return c.json({ message: range.message }, 400);
+    const { inicio, fin } = range;
 
     const rows = await deps.db.execute(sql`
       SELECT

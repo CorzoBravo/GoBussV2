@@ -1,7 +1,12 @@
 import Redis from 'ioredis';
-import type { SeatLockInfo, SeatLockManager } from './seat-locks-types';
+import {
+  MAX_SEATS_PER_HOLDER,
+  type SeatAcquireResult,
+  type SeatLockInfo,
+  type SeatLockManager,
+} from './seat-locks-types';
 
-export type { SeatLockInfo, SeatLockManager };
+export type { SeatAcquireResult, SeatLockInfo, SeatLockManager };
 
 const DEFAULT_TTL_SEC = 900; // 15 minutos
 
@@ -46,9 +51,36 @@ export class RedisSeatLockManager implements SeatLockManager {
     horarioId: number,
     seats: number[],
     holderId: string,
-    ttlSeconds: number = DEFAULT_TTL_SEC
-  ): Promise<{ ok: true } | { ok: false; conflictSeats: number[] }> {
-    const keys = seats.map((s) => this.key(horarioId, s));
+    ttlSeconds: number = DEFAULT_TTL_SEC,
+    maxSeatsPerHolder: number = MAX_SEATS_PER_HOLDER
+  ): Promise<SeatAcquireResult> {
+    const uniqueSeats = Array.from(new Set(seats));
+    if (uniqueSeats.length === 0) return { ok: true };
+
+    const currentLocks = await this.getLocksForHorario(horarioId);
+    const conflictBefore = uniqueSeats.filter((s) => {
+      const existing = currentLocks.get(s);
+      return existing && existing.holderId !== holderId;
+    });
+    if (conflictBefore.length > 0) {
+      return { ok: false, conflictSeats: conflictBefore };
+    }
+
+    const holderSeats = new Set<number>();
+    for (const [seatNum, info] of currentLocks.entries()) {
+      if (info.holderId === holderId) holderSeats.add(seatNum);
+    }
+    for (const s of uniqueSeats) holderSeats.add(s);
+    if (holderSeats.size > maxSeatsPerHolder) {
+      return {
+        ok: false,
+        conflictSeats: [],
+        limitExceeded: true,
+        maxSeats: maxSeatsPerHolder,
+      };
+    }
+
+    const keys = uniqueSeats.map((s) => this.key(horarioId, s));
     const conflictIndexes = (await this.redis.eval(
       LUA_ACQUIRE,
       keys.length,
@@ -60,7 +92,7 @@ export class RedisSeatLockManager implements SeatLockManager {
     if (conflictIndexes && conflictIndexes.length > 0) {
       return {
         ok: false,
-        conflictSeats: conflictIndexes.map((idx) => seats[idx - 1]),
+        conflictSeats: conflictIndexes.map((idx) => uniqueSeats[idx - 1]),
       };
     }
     return { ok: true };
@@ -159,13 +191,17 @@ export class MemorySeatLockManager implements SeatLockManager {
     horarioId: number,
     seats: number[],
     holderId: string,
-    ttlSeconds: number = DEFAULT_TTL_SEC
-  ): Promise<{ ok: true } | { ok: false; conflictSeats: number[] }> {
+    ttlSeconds: number = DEFAULT_TTL_SEC,
+    maxSeatsPerHolder: number = MAX_SEATS_PER_HOLDER
+  ): Promise<SeatAcquireResult> {
+    const uniqueSeats = Array.from(new Set(seats));
+    if (uniqueSeats.length === 0) return { ok: true };
+
     const now = Date.now();
     this.purgeExpired(now);
     const conflictSeats: number[] = [];
 
-    for (const seat of seats) {
+    for (const seat of uniqueSeats) {
       const entry = this.locks.get(this.key(horarioId, seat));
       if (entry && entry.holderId !== holderId) {
         conflictSeats.push(seat);
@@ -175,8 +211,25 @@ export class MemorySeatLockManager implements SeatLockManager {
       return { ok: false, conflictSeats };
     }
 
+    const holderSeats = new Set<number>();
+    const prefix = `${horarioId}:`;
+    for (const [k, v] of this.locks.entries()) {
+      if (k.startsWith(prefix) && v.holderId === holderId) {
+        holderSeats.add(Number(k.slice(prefix.length)));
+      }
+    }
+    for (const seat of uniqueSeats) holderSeats.add(seat);
+    if (holderSeats.size > maxSeatsPerHolder) {
+      return {
+        ok: false,
+        conflictSeats: [],
+        limitExceeded: true,
+        maxSeats: maxSeatsPerHolder,
+      };
+    }
+
     const expiresAt = now + ttlSeconds * 1000;
-    for (const seat of seats) {
+    for (const seat of uniqueSeats) {
       this.locks.set(this.key(horarioId, seat), { holderId, expiresAt });
     }
     return { ok: true };
