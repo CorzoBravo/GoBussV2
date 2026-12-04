@@ -58,6 +58,8 @@ export const CityMapPicker = ({
     if (!isOpen) return;
     let cancelled = false;
     let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+    let rafId: number | undefined;
+    let observer: ResizeObserver | undefined;
 
     const hasInit =
       initialLat != null && initialLng != null && Number.isFinite(initialLat) && Number.isFinite(initialLng);
@@ -81,7 +83,8 @@ export const CityMapPicker = ({
         const map = L.map(mapContainerRef.current, { center, zoom });
         mapRef.current = map;
 
-        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        const base = import.meta.env.VITE_API_URL || '/api';
+        L.tileLayer(`${base}/rutas/mapa/tiles/{z}/{x}/{y}.png`, {
           maxZoom: 18,
           attribution: '&copy; OpenStreetMap',
         }).addTo(map);
@@ -111,9 +114,16 @@ export const CityMapPicker = ({
           placeMarker(e.latlng.lat, e.latlng.lng);
         });
 
-        resizeTimer = setTimeout(() => {
-          if (!cancelled) map.invalidateSize();
-        }, 80);
+        const refreshSize = () => {
+          if (!cancelled) map.invalidateSize({ animate: false });
+        };
+
+        if (typeof ResizeObserver !== 'undefined' && mapContainerRef.current) {
+          observer = new ResizeObserver(refreshSize);
+          observer.observe(mapContainerRef.current);
+        }
+        rafId = requestAnimationFrame(refreshSize);
+        resizeTimer = setTimeout(refreshSize, 120);
       } catch {
         if (!cancelled) {
           toast.error('No pudimos cargar el mapa interactivo.');
@@ -126,6 +136,8 @@ export const CityMapPicker = ({
     return () => {
       cancelled = true;
       if (resizeTimer) clearTimeout(resizeTimer);
+      if (rafId !== undefined) cancelAnimationFrame(rafId);
+      observer?.disconnect();
       markerRef.current = null;
       mapRef.current?.remove();
       mapRef.current = null;
@@ -226,16 +238,13 @@ export const CityMapPicker = ({
           </button>
         </form>
 
-        <div className="relative">
+        <div className="relative h-80 w-full rounded-xl border border-surface-200 overflow-hidden bg-surface-100">
           {mapLoading && (
-            <div role="status" aria-live="polite" className="h-80 w-full gb-skeleton">
+            <div role="status" aria-live="polite" className="absolute inset-0 z-10 gb-skeleton">
               <span className="sr-only">Cargando mapa de OpenStreetMap...</span>
             </div>
           )}
-          <div
-            ref={mapContainerRef}
-            className={`h-80 w-full rounded-xl border border-surface-200 overflow-hidden ${mapLoading ? 'hidden' : ''}`}
-          />
+          <div ref={mapContainerRef} className="h-full w-full" />
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">

@@ -61,6 +61,7 @@ export function buildRutasHorariosRoutes(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   const authMw = createAuthMiddleware(deps);
   const sseLimiter = createRateLimitMiddleware(deps.locks, 'seats-stream', 30, 60);
+  const tileLimiter = createRateLimitMiddleware(deps.locks, 'map-tiles', 180, 60);
 
   // ==========================================
   // CIUDADES & RUTAS (Público lectura / Admin escritura)
@@ -92,6 +93,66 @@ export function buildRutasHorariosRoutes(deps: AppDeps): Hono<AppEnv> {
       );
     }
     return c.json({ latitud: resolved.latitud, longitud: resolved.longitud });
+  });
+
+  app.get('/rutas/mapa/tiles/:z/:x/:y', authMw, requireRoles('ADMIN'), tileLimiter, async (c) => {
+    const z = Number(c.req.param('z'));
+    const x = Number(c.req.param('x'));
+    const y = Number(c.req.param('y').replace(/\.png$/i, ''));
+    const maxCoord = 2 ** z - 1;
+
+    if (
+      !Number.isInteger(z) ||
+      z < 4 ||
+      z > 18 ||
+      !Number.isInteger(x) ||
+      x < 0 ||
+      x > maxCoord ||
+      !Number.isInteger(y) ||
+      y < 0 ||
+      y > maxCoord
+    ) {
+      return c.json({ message: 'Coordenadas de mapa inválidas' }, 400);
+    }
+
+    const cached = await deps.edgeCache?.match(c.req.raw);
+    if (cached) return cached;
+
+    const fetcher = deps.fetchExternal ?? fetch;
+    const sources: Array<{ url: string; headers?: Record<string, string> }> = [
+      {
+        url: `https://tile.openstreetmap.org/${z}/${x}/${y}.png`,
+        headers: { 'User-Agent': 'GoBussV2/2.0 (https://gobussec.com)' },
+      },
+      {
+        url: `https://a.basemaps.cartocdn.com/rastertiles/voyager/${z}/${x}/${y}.png`,
+      },
+    ];
+
+    for (const src of sources) {
+      try {
+        const upstream = await fetcher(src.url, {
+          headers: src.headers,
+          signal: AbortSignal.timeout(4000),
+        });
+        if (upstream.ok) {
+          const buf = await upstream.arrayBuffer();
+          const res = new Response(buf, {
+            status: 200,
+            headers: {
+              'Content-Type': 'image/png',
+              'Cache-Control': 'public, max-age=86400',
+            },
+          });
+          await deps.edgeCache?.put(c.req.raw, res, 86400);
+          return res;
+        }
+      } catch {
+        // Probar siguiente proveedor de tiles
+      }
+    }
+
+    return c.json({ message: 'No se pudieron cargar las teselas del mapa' }, 502);
   });
 
   app.post('/rutas/ciudades', authMw, requireRoles('ADMIN'), async (c) => {

@@ -105,3 +105,11 @@
     opacity: 0.55;
   }
 }
+
+.leaflet-container {
+  background-color: #e7e5e4;
+}
+
+.leaflet-container img.leaflet-tile {
+  mix-blend-mode: normal !important;
+}

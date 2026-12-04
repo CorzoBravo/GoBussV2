@@ -89,6 +89,12 @@ describe('Ubicación de pasajero, clima, alertas y auditoría geo de compras', (
           results: [{ latitude: -1.6636, longitude: -78.6546, country_code: 'EC' }],
         });
       }
+      if (url.includes('tile.openstreetmap.org')) {
+        return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), {
+          status: 200,
+          headers: { 'Content-Type': 'image/png' },
+        });
+      }
       if (url.includes('api.open-meteo.com')) {
         if (failWeather) return new Response('error', { status: 503 });
         return Response.json({
@@ -452,5 +458,15 @@ describe('Ubicación de pasajero, clima, alertas y auditoría geo de compras', (
 
     const geoShortRes = await req('/api/rutas/ciudades/geocodificar?q=a', {}, adminCookies);
     expect(geoShortRes.status).toBe(400);
+
+    const tileAdminRes = await req('/api/rutas/mapa/tiles/7/36/64.png', {}, adminCookies);
+    expect(tileAdminRes.status).toBe(200);
+    expect(tileAdminRes.headers.get('content-type')).toBe('image/png');
+
+    const tileCoopRes = await req('/api/rutas/mapa/tiles/7/36/64.png', {}, coopBCookies);
+    expect(tileCoopRes.status).toBe(403);
+
+    const tileBadRes = await req('/api/rutas/mapa/tiles/99/0/0.png', {}, adminCookies);
+    expect(tileBadRes.status).toBe(400);
   });
 });
