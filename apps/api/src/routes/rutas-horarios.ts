@@ -57,12 +57,17 @@ export function buildRutasHorariosRoutes(deps: AppDeps): Hono<AppEnv> {
   // CIUDADES & RUTAS (Público lectura / Admin escritura)
   // ==========================================
   app.get('/rutas/ciudades', async (c) => {
+    const cached = await deps.edgeCache?.match(c.req.raw);
+    if (cached) return cached;
+
     const list = await deps.db
       .select()
       .from(schema.ciudades)
       .where(eq(schema.ciudades.activo, true))
       .orderBy(schema.ciudades.nombre);
-    return c.json(list);
+    const res = c.json(list);
+    await deps.edgeCache?.put(c.req.raw, res, 300);
+    return res;
   });
 
   app.post('/rutas/ciudades', authMw, requireRoles('ADMIN'), async (c) => {
@@ -79,6 +84,7 @@ export function buildRutasHorariosRoutes(deps: AppDeps): Hono<AppEnv> {
       .insert(schema.ciudades)
       .values({ nombre: parsed.data.nombre })
       .returning();
+    await deps.edgeCache?.invalidatePaths(['/api/rutas/ciudades', '/api/rutas/generales']);
     return c.json(created, 201);
   });
 
@@ -90,10 +96,14 @@ export function buildRutasHorariosRoutes(deps: AppDeps): Hono<AppEnv> {
       .where(eq(schema.ciudades.id, id))
       .returning();
     if (!deleted) return c.json({ message: 'Ciudad no encontrada' }, 404);
+    await deps.edgeCache?.invalidatePaths(['/api/rutas/ciudades', '/api/rutas/generales']);
     return c.body(null, 204);
   });
 
   app.get('/rutas/generales', async (c) => {
+    const cached = await deps.edgeCache?.match(c.req.raw);
+    if (cached) return cached;
+
     const res = await deps.db.execute(sql`
       SELECT
         rg.id,
@@ -105,7 +115,9 @@ export function buildRutasHorariosRoutes(deps: AppDeps): Hono<AppEnv> {
       WHERE rg.activo = true
       ORDER BY co.nombre, cd.nombre
     `);
-    return c.json(extractRows(res));
+    const jsonRes = c.json(extractRows(res));
+    await deps.edgeCache?.put(c.req.raw, jsonRes, 300);
+    return jsonRes;
   });
 
   app.post('/rutas/generales', authMw, requireRoles('ADMIN'), async (c) => {
@@ -128,6 +140,7 @@ export function buildRutasHorariosRoutes(deps: AppDeps): Hono<AppEnv> {
       WHERE rg.id = ${created.id}
     `);
     const rows = extractRows(full);
+    await deps.edgeCache?.invalidatePaths(['/api/rutas/generales']);
     return c.json(rows[0], 201);
   });
 
@@ -212,6 +225,9 @@ export function buildRutasHorariosRoutes(deps: AppDeps): Hono<AppEnv> {
   // HORARIOS (Búsqueda SQL optimizada sin N+1 + SSE en tiempo real)
   // ==========================================
   app.get('/horarios/search', async (c) => {
+    const cached = await deps.edgeCache?.match(c.req.raw);
+    if (cached) return cached;
+
     const fecha = c.req.query('fecha');
     const origenId = Number(c.req.query('origenId'));
     const destinoId = Number(c.req.query('destinoId'));
@@ -309,7 +325,9 @@ export function buildRutasHorariosRoutes(deps: AppDeps): Hono<AppEnv> {
       })
     );
 
-    return c.json(enriched.filter((h) => h.asientosDisponibles > 0));
+    const jsonRes = c.json(enriched.filter((h) => h.asientosDisponibles > 0));
+    await deps.edgeCache?.put(c.req.raw, jsonRes, 15);
+    return jsonRes;
   });
 
   app.get('/horarios/cooperativa/:ruc', authMw, requireRoles('ADMIN', 'COOPERATIVA'), async (c) => {

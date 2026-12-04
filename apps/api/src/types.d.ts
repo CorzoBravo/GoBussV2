@@ -8,3 +8,11 @@ declare module 'pngjs' {
     };
   }
 }
+
+declare module 'cloudflare:workers' {
+  export class DurableObject<TEnv = Env> {
+    protected readonly ctx: DurableObjectState;
+    protected readonly env: TEnv;
+    constructor(ctx: DurableObjectState, env: TEnv);
+  }
+}

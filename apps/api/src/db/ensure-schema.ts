@@ -173,6 +173,33 @@ const DDL_STATEMENTS = [
     "count" integer NOT NULL DEFAULT 1,
     "expires_at" timestamptz NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS "email_outbox" (
+    "id" serial PRIMARY KEY,
+    "boleto_id" integer REFERENCES "boletos"("id") ON DELETE SET NULL,
+    "cooperativa_ruc" text,
+    "recipient_email" text NOT NULL,
+    "recipient_name" text NOT NULL,
+    "subject" text NOT NULL,
+    "payload_json" text NOT NULL,
+    "status" text NOT NULL DEFAULT 'PENDING',
+    "attempts" integer NOT NULL DEFAULT 0,
+    "max_attempts" integer NOT NULL DEFAULT 5,
+    "last_error" text,
+    "next_retry_at" timestamptz,
+    "sent_at" timestamptz,
+    "created_at" timestamptz NOT NULL DEFAULT now(),
+    "updated_at" timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS "idx_email_outbox_pending_retry" ON "email_outbox" ("next_retry_at", "id") WHERE "status" = 'PENDING'`,
+  `CREATE INDEX IF NOT EXISTS "idx_email_outbox_coop_created" ON "email_outbox" ("cooperativa_ruc", "created_at" DESC)`,
+  `CREATE TABLE IF NOT EXISTS "cooperativa_accesos_correo" (
+    "id" serial PRIMARY KEY,
+    "cooperativa_ruc" text NOT NULL REFERENCES "cooperativas"("ruc") ON DELETE CASCADE,
+    "email" text NOT NULL,
+    "activo" boolean NOT NULL DEFAULT true,
+    "created_at" timestamptz NOT NULL DEFAULT now(),
+    UNIQUE ("cooperativa_ruc", "email")
+  )`,
 ];
 
 export async function ensureSchema(db: AppDatabase): Promise<void> {

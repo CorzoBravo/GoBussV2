@@ -265,3 +265,39 @@ export const rateLimits = pgTable('rate_limits', {
   count: integer('count').notNull().default(1),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
 });
+
+export const emailOutbox = pgTable(
+  'email_outbox',
+  {
+    id: serial('id').primaryKey(),
+    boletoId: integer('boleto_id').references(() => boletos.id, { onDelete: 'set null' }),
+    cooperativaRuc: text('cooperativa_ruc'),
+    recipientEmail: text('recipient_email').notNull(),
+    recipientName: text('recipient_name').notNull(),
+    subject: text('subject').notNull(),
+    payloadJson: text('payload_json').notNull(),
+    status: text('status').notNull().default('PENDING'), // PENDING | SENT | FAILED | SKIPPED
+    attempts: integer('attempts').notNull().default(0),
+    maxAttempts: integer('max_attempts').notNull().default(5),
+    lastError: text('last_error'),
+    nextRetryAt: timestamp('next_retry_at', { withTimezone: true }),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('idx_email_outbox_coop_created').on(t.cooperativaRuc, t.createdAt)]
+);
+
+export const cooperativaAccesosCorreo = pgTable(
+  'cooperativa_accesos_correo',
+  {
+    id: serial('id').primaryKey(),
+    cooperativaRuc: text('cooperativa_ruc')
+      .notNull()
+      .references(() => cooperativas.ruc, { onDelete: 'cascade' }),
+    email: text('email').notNull(),
+    activo: boolean('activo').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('uk_coop_acceso_correo').on(t.cooperativaRuc, t.email)]
+);

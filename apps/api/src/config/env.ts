@@ -14,6 +14,9 @@ export interface AppConfig {
   brevoSenderName: string;
   bootstrapAdmin: boolean;
   adminPassword: string;
+  adminAllowedEmails: string[];
+  cfAccessTeamDomain?: string;
+  cfAccessAud?: string;
   googleWalletIssuerId?: string;
   googleWalletClientEmail?: string;
   googleWalletPrivateKey?: string;
@@ -58,6 +61,10 @@ export function loadConfig(
   }
 
   const corsRaw = env.CORS_ORIGIN || 'http://localhost:5173,http://localhost:3000,http://127.0.0.1:58081';
+  const adminAllowedEmails = (env.ADMIN_ALLOWED_EMAILS || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
 
   return {
     port: Number(env.PORT || 3000),
@@ -73,6 +80,9 @@ export function loadConfig(
     brevoSenderName: env.BREVO_SENDER_NAME || 'GoBuss',
     bootstrapAdmin: env.GOBUSS_BOOTSTRAP_ADMIN === 'true',
     adminPassword: env.GOBUSS_ADMIN_PASSWORD || '',
+    adminAllowedEmails,
+    cfAccessTeamDomain: env.CF_ACCESS_TEAM_DOMAIN?.trim() || undefined,
+    cfAccessAud: env.CF_ACCESS_AUD?.trim() || undefined,
     googleWalletIssuerId: env.GOOGLE_WALLET_ISSUER_ID || undefined,
     googleWalletClientEmail: env.GOOGLE_WALLET_CLIENT_EMAIL || undefined,
     googleWalletPrivateKey: env.GOOGLE_WALLET_PRIVATE_KEY || undefined,

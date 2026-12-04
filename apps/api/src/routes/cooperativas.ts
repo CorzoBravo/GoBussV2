@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
-import { and, count, eq, gte, ilike, ne, or, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gte, ilike, ne, or, sql } from 'drizzle-orm';
+import { z } from 'zod';
 import { CooperativaCreateSchema, CooperativaUpdateSchema } from '@gobuss/shared';
 import { extractRows, schema } from '../db/pg';
 import {
@@ -36,6 +37,9 @@ export function buildCooperativasRoutes(deps: AppDeps): Hono<AppEnv> {
 
   // Directorio público mínimo de cooperativas aprobadas (para vitrina de confianza en landing)
   app.get('/cooperativas/publicas', async (c) => {
+    const cached = await deps.edgeCache?.match(c.req.raw);
+    if (cached) return cached;
+
     const rows = await deps.db
       .select({
         nombre: schema.cooperativas.nombre,
@@ -44,7 +48,9 @@ export function buildCooperativasRoutes(deps: AppDeps): Hono<AppEnv> {
       .from(schema.cooperativas)
       .where(and(eq(schema.cooperativas.activo, true), eq(schema.cooperativas.estado, 'APROBADA')))
       .orderBy(schema.cooperativas.nombre);
-    return c.json(rows);
+    const res = c.json(rows);
+    await deps.edgeCache?.put(c.req.raw, res, 300);
+    return res;
   });
 
   // Dashboard KPIs consolidados + comparativa semanal + ocupación por ruta + próximas salidas
@@ -348,6 +354,7 @@ export function buildCooperativasRoutes(deps: AppDeps): Hono<AppEnv> {
         .where(eq(schema.user.id, signUp.user.id));
     }
 
+    await deps.edgeCache?.invalidatePaths(['/api/cooperativas/publicas']);
     return c.json(createdCoop, 201);
   });
 
@@ -374,6 +381,7 @@ export function buildCooperativasRoutes(deps: AppDeps): Hono<AppEnv> {
       .returning();
 
     if (!updated) return c.json({ message: 'Cooperativa no encontrada' }, 404);
+    await deps.edgeCache?.invalidatePaths(['/api/cooperativas/publicas']);
     return c.json(updated);
   });
 
@@ -385,6 +393,7 @@ export function buildCooperativasRoutes(deps: AppDeps): Hono<AppEnv> {
       .where(eq(schema.cooperativas.ruc, ruc))
       .returning();
     if (!updated) return c.json({ message: 'Cooperativa no encontrada' }, 404);
+    await deps.edgeCache?.invalidatePaths(['/api/cooperativas/publicas']);
     return c.json(updated);
   });
 
@@ -396,6 +405,7 @@ export function buildCooperativasRoutes(deps: AppDeps): Hono<AppEnv> {
       .where(eq(schema.cooperativas.ruc, ruc))
       .returning();
     if (!updated) return c.json({ message: 'Cooperativa no encontrada' }, 404);
+    await deps.edgeCache?.invalidatePaths(['/api/cooperativas/publicas']);
     return c.json(updated);
   });
 
@@ -413,7 +423,126 @@ export function buildCooperativasRoutes(deps: AppDeps): Hono<AppEnv> {
       .set({ banned: true, banReason: 'Cooperativa desactivada' })
       .where(eq(schema.user.cooperativaRuc, ruc));
 
+    await deps.edgeCache?.invalidatePaths(['/api/cooperativas/publicas']);
     return c.body(null, 204);
+  });
+
+  // Correos autorizados específicos por cooperativa
+  app.get('/cooperativas/:ruc/correos-autorizados', authMw, requireRoles('ADMIN', 'COOPERATIVA'), async (c) => {
+    const ruc = c.req.param('ruc');
+    const denied = ensureCoopAccess(c, ruc);
+    if (denied) return denied;
+
+    const rows = await deps.db
+      .select({
+        id: schema.cooperativaAccesosCorreo.id,
+        cooperativaRuc: schema.cooperativaAccesosCorreo.cooperativaRuc,
+        email: schema.cooperativaAccesosCorreo.email,
+        activo: schema.cooperativaAccesosCorreo.activo,
+        createdAt: schema.cooperativaAccesosCorreo.createdAt,
+      })
+      .from(schema.cooperativaAccesosCorreo)
+      .where(
+        and(
+          eq(schema.cooperativaAccesosCorreo.cooperativaRuc, ruc),
+          eq(schema.cooperativaAccesosCorreo.activo, true)
+        )
+      )
+      .orderBy(schema.cooperativaAccesosCorreo.email);
+
+    return c.json(rows);
+  });
+
+  app.post('/cooperativas/:ruc/correos-autorizados', authMw, requireRoles('ADMIN', 'COOPERATIVA'), async (c) => {
+    const ruc = c.req.param('ruc');
+    const denied = ensureCoopAccess(c, ruc);
+    if (denied) return denied;
+
+    const parsed = z
+      .object({ email: z.string().trim().email('Ingresa un correo electrónico válido') })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ message: parsed.error.issues[0]?.message || 'Correo inválido' }, 400);
+    }
+
+    const email = parsed.data.email.toLowerCase();
+    const [row] = await deps.db
+      .insert(schema.cooperativaAccesosCorreo)
+      .values({ cooperativaRuc: ruc, email, activo: true })
+      .onConflictDoUpdate({
+        target: [schema.cooperativaAccesosCorreo.cooperativaRuc, schema.cooperativaAccesosCorreo.email],
+        set: { activo: true },
+      })
+      .returning();
+
+    return c.json(row, 201);
+  });
+
+  app.delete('/cooperativas/:ruc/correos-autorizados/:id', authMw, requireRoles('ADMIN', 'COOPERATIVA'), async (c) => {
+    const ruc = c.req.param('ruc');
+    const id = Number(c.req.param('id'));
+    const denied = ensureCoopAccess(c, ruc);
+    if (denied) return denied;
+
+    const [deleted] = await deps.db
+      .delete(schema.cooperativaAccesosCorreo)
+      .where(
+        and(
+          eq(schema.cooperativaAccesosCorreo.id, id),
+          eq(schema.cooperativaAccesosCorreo.cooperativaRuc, ruc)
+        )
+      )
+      .returning();
+
+    if (!deleted) return c.json({ message: 'Correo autorizado no encontrado' }, 404);
+    return c.body(null, 204);
+  });
+
+  // Persistencia y auditoría de correos (email_outbox)
+  app.get('/admin/correos', authMw, requireRoles('ADMIN', 'COOPERATIVA'), async (c) => {
+    const u = c.get('currentUser');
+    const rucFilter = u.role === 'COOPERATIVA' && u.cooperativaRuc ? u.cooperativaRuc : null;
+
+    const rows = await deps.db
+      .select({
+        id: schema.emailOutbox.id,
+        boletoId: schema.emailOutbox.boletoId,
+        cooperativaRuc: schema.emailOutbox.cooperativaRuc,
+        recipientEmail: schema.emailOutbox.recipientEmail,
+        recipientName: schema.emailOutbox.recipientName,
+        subject: schema.emailOutbox.subject,
+        status: schema.emailOutbox.status,
+        attempts: schema.emailOutbox.attempts,
+        maxAttempts: schema.emailOutbox.maxAttempts,
+        lastError: schema.emailOutbox.lastError,
+        nextRetryAt: schema.emailOutbox.nextRetryAt,
+        sentAt: schema.emailOutbox.sentAt,
+        createdAt: schema.emailOutbox.createdAt,
+      })
+      .from(schema.emailOutbox)
+      .where(rucFilter ? eq(schema.emailOutbox.cooperativaRuc, rucFilter) : undefined)
+      .orderBy(desc(schema.emailOutbox.createdAt))
+      .limit(50);
+
+    return c.json(rows);
+  });
+
+  app.post('/admin/correos/:id/reintentar', authMw, requireRoles('ADMIN', 'COOPERATIVA'), async (c) => {
+    const u = c.get('currentUser');
+    const id = Number(c.req.param('id'));
+    const row = await deps.db.query.emailOutbox.findFirst({
+      where: eq(schema.emailOutbox.id, id),
+    });
+    if (!row) return c.json({ message: 'Registro de correo no encontrado' }, 404);
+    if (u.role === 'COOPERATIVA' && row.cooperativaRuc !== u.cooperativaRuc) {
+      return c.json({ message: 'No tienes permiso sobre este registro de correo' }, 403);
+    }
+    if (!deps.emailQueue.retryById) {
+      return c.json({ message: 'Reintento no disponible en este entorno' }, 501);
+    }
+    const outcome = await deps.emailQueue.retryById(id);
+    if (!outcome) return c.json({ message: 'Registro no encontrado' }, 404);
+    return c.json(outcome);
   });
 
   return app;

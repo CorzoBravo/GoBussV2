@@ -44,6 +44,23 @@
       "id": "<TU_HYPERDRIVE_ID>"
     }
   ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "SEAT_ROOM",
+        "class_name": "SeatRoomDO"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["SeatRoomDO"]
+    }
+  ],
+  "triggers": {
+    "crons": ["*/5 * * * *"]
+  },
   "routes": [
     {
       "pattern": "gobussec.com",

@@ -1,17 +1,26 @@
+import { lte } from 'drizzle-orm';
 import { createApp } from './app';
 import { createAuth } from './auth';
 import { loadConfig } from './config/env';
-import { createPostgresDb } from './db/pg';
+import { createPostgresDb, schema } from './db/pg';
+import { SeatRoomDO } from './durable/seat-room-do';
+import { DurableSeatLockManager, type SeatRoomNamespace } from './services/durable-seat-locks';
+import { createEdgeCache } from './services/edge-cache';
 import { SimulatedPaymentGateway } from './services/payment-gateway';
 import { workerPdfGenerator } from './services/pdf-worker';
 import { PostgresSeatLockManager } from './services/postgres-seat-locks';
 import { RealtimeHub } from './services/realtime-sse';
 import { WorkerEmailQueue } from './services/worker-email-queue';
 
+export { SeatRoomDO };
+
 export interface WorkerEnv extends Env {
   DATABASE_URL?: string;
   ED25519_PUBLIC_KEY?: string;
   BREVO_API_KEY?: string;
+  ADMIN_ALLOWED_EMAILS?: string;
+  CF_ACCESS_TEAM_DOMAIN?: string;
+  CF_ACCESS_AUD?: string;
   GOOGLE_WALLET_ISSUER_ID?: string;
   GOOGLE_WALLET_CLIENT_EMAIL?: string;
   GOOGLE_WALLET_PRIVATE_KEY?: string;
@@ -47,6 +56,9 @@ function extractStringEnv(env: WorkerEnv): Record<string, string | undefined> {
     BREVO_API_KEY: env.BREVO_API_KEY,
     BREVO_SENDER_EMAIL: env.BREVO_SENDER_EMAIL,
     BREVO_SENDER_NAME: env.BREVO_SENDER_NAME,
+    ADMIN_ALLOWED_EMAILS: env.ADMIN_ALLOWED_EMAILS,
+    CF_ACCESS_TEAM_DOMAIN: env.CF_ACCESS_TEAM_DOMAIN,
+    CF_ACCESS_AUD: env.CF_ACCESS_AUD,
     GOOGLE_WALLET_ISSUER_ID: env.GOOGLE_WALLET_ISSUER_ID,
     GOOGLE_WALLET_CLIENT_EMAIL: env.GOOGLE_WALLET_CLIENT_EMAIL,
     GOOGLE_WALLET_PRIVATE_KEY: env.GOOGLE_WALLET_PRIVATE_KEY,
@@ -98,9 +110,13 @@ export default {
     });
 
     const auth = createAuth(db, config);
-    const locks = new PostgresSeatLockManager(db);
+    const pgLocks = new PostgresSeatLockManager(db);
+    const locks = env.SEAT_ROOM
+      ? new DurableSeatLockManager(env.SEAT_ROOM as unknown as SeatRoomNamespace, pgLocks)
+      : pgLocks;
     const realtime = new RealtimeHub();
-    const emailQueue = new WorkerEmailQueue(config, workerPdfGenerator, (p) => ctx.waitUntil(p));
+    const emailQueue = new WorkerEmailQueue(config, workerPdfGenerator, db, (p) => ctx.waitUntil(p));
+    const edgeCache = createEdgeCache(requestOrigin);
 
     const app = createApp({
       db,
@@ -109,9 +125,10 @@ export default {
       locks,
       realtime,
       emailQueue,
+      edgeCache,
       payment: new SimulatedPaymentGateway(),
       pdf: workerPdfGenerator,
-      lockBackend: 'hyperdrive-postgres',
+      lockBackend: env.SEAT_ROOM ? 'durable-objects' : 'hyperdrive-postgres',
       ssePollIntervalMs: 4000,
       sseMaxDurationMs: 20_000,
     });
@@ -164,6 +181,36 @@ export default {
       );
       ctx.waitUntil(close().catch(() => {}));
       throw err;
+    }
+  },
+
+  async scheduled(_controller, env, ctx): Promise<void> {
+    const connectionString = env.HYPERDRIVE?.connectionString || env.DATABASE_URL;
+    if (!connectionString) return;
+
+    const config = loadConfig(extractStringEnv(env), { requirePersistentSigningKey: true });
+    const { db, close } = createPostgresDb(connectionString, {
+      max: 2,
+      prepare: false,
+    });
+
+    try {
+      const now = new Date();
+      await db.delete(schema.seatLocks).where(lte(schema.seatLocks.expiresAt, now));
+      await db.delete(schema.rateLimits).where(lte(schema.rateLimits.expiresAt, now));
+
+      const emailQueue = new WorkerEmailQueue(config, workerPdfGenerator, db, (p) => ctx.waitUntil(p));
+      const emailResult = await emailQueue.processPendingRetries(10);
+
+      console.log(
+        JSON.stringify({
+          level: 'info',
+          event: 'cron_maintenance_completed',
+          emailResult,
+        })
+      );
+    } finally {
+      ctx.waitUntil(close().catch(() => {}));
     }
   },
 } satisfies ExportedHandler<WorkerEnv>;
