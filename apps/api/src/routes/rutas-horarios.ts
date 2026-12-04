@@ -89,7 +89,11 @@ export function buildRutasHorariosRoutes(deps: AppDeps): Hono<AppEnv> {
 
     const [created] = await deps.db
       .insert(schema.ciudades)
-      .values({ nombre: parsed.data.nombre })
+      .values({
+        nombre: parsed.data.nombre,
+        latitud: parsed.data.latitud ?? null,
+        longitud: parsed.data.longitud ?? null,
+      })
       .returning();
     await deps.edgeCache?.invalidatePaths(['/api/rutas/ciudades', '/api/rutas/generales']);
     return c.json(created, 201);

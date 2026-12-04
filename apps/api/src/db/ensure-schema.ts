@@ -228,6 +228,33 @@ const DDL_STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS "idx_verification_expires_at" ON "verification" ("expires_at")`,
   `CREATE INDEX IF NOT EXISTS "idx_user_role_activos" ON "user" ("role") WHERE "banned" = false`,
   `CREATE INDEX IF NOT EXISTS "idx_abordaje_logs_horario_scanned" ON "abordaje_logs" ("horario_id", "scanned_at" DESC)`,
+  `ALTER TABLE "ciudades" ADD COLUMN IF NOT EXISTS "latitud" double precision`,
+  `ALTER TABLE "ciudades" ADD COLUMN IF NOT EXISTS "longitud" double precision`,
+  `CREATE TABLE IF NOT EXISTS "compras_geo_auditoria" (
+    "id" serial PRIMARY KEY,
+    "boleto_id" integer REFERENCES "boletos"("id") ON DELETE SET NULL,
+    "usuario_id" text NOT NULL REFERENCES "user"("id") ON DELETE CASCADE,
+    "pais" text,
+    "region" text,
+    "ciudad" text,
+    "asn" integer,
+    "proveedor_red" text,
+    "zona_horaria_ip" text,
+    "zona_horaria_cliente" text,
+    "ip_latitud" double precision,
+    "ip_longitud" double precision,
+    "gps_latitud" double precision,
+    "gps_longitud" double precision,
+    "distancia_gps_ip_km" integer,
+    "riesgo_puntaje" integer NOT NULL DEFAULT 0,
+    "riesgo_nivel" text NOT NULL DEFAULT 'BAJO',
+    "senales_json" text NOT NULL DEFAULT '[]',
+    "created_at" timestamptz NOT NULL DEFAULT now()
+  )`,
+  `CREATE INDEX IF NOT EXISTS "idx_geo_aud_usuario_created" ON "compras_geo_auditoria" ("usuario_id", "created_at" DESC)`,
+  `CREATE INDEX IF NOT EXISTS "idx_geo_aud_boleto_id" ON "compras_geo_auditoria" ("boleto_id")`,
+  `CREATE INDEX IF NOT EXISTS "idx_geo_aud_created" ON "compras_geo_auditoria" ("created_at" DESC)`,
+  `CREATE INDEX IF NOT EXISTS "idx_geo_aud_riesgo_created" ON "compras_geo_auditoria" ("created_at" DESC) WHERE "riesgo_nivel" <> 'BAJO'`,
 ];
 
 export async function ensureSchema(db: AppDatabase): Promise<void> {

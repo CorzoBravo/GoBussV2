@@ -60,6 +60,8 @@ export const CooperativaUpdateSchema = z.object({
 
 export const CiudadCreateSchema = z.object({
   nombre: z.string().trim().min(2).max(60),
+  latitud: z.number().min(-90).max(90).optional().nullable(),
+  longitud: z.number().min(-180).max(180).optional().nullable(),
 });
 
 export const RutaGeneralCreateSchema = z.object({
@@ -189,10 +191,17 @@ export const ReservaAsientosSchema = z.object({
   asientosNumeros: AsientosNumerosSchema,
 });
 
+export const ContextoCompraSchema = z.object({
+  zonaHoraria: z.string().trim().max(64).optional(),
+  latitud: z.number().min(-90).max(90).optional(),
+  longitud: z.number().min(-180).max(180).optional(),
+});
+
 export const BoletoCreateSchema = z.object({
   horarioId: z.number().int().positive(),
   asientosNumeros: AsientosNumerosSchema,
   idempotencyKey: z.string().trim().min(8).max(80).optional(),
+  contexto: ContextoCompraSchema.optional(),
 });
 
 export const AbordajeVerificarSchema = z.object({

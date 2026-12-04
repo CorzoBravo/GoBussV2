@@ -17,6 +17,7 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import { apiFetch } from '../services/api';
 import { useAuth } from '../context/AuthProvider';
 import { ErrorBanner, PageHeader } from '../components/PageState';
+import { PasajeroInicio } from './pasajero/PasajeroInicio';
 import { formatCurrencyEC, formatDayMonth, formatTripDateShort } from '../utils/format';
 
 interface VentaDiaria {
@@ -62,11 +63,55 @@ interface Stats {
   proximasSalidas: ProximaSalida[];
 }
 
+interface CompraRiesgoRow {
+  id: number;
+  createdAt: string;
+  boletoId: number | null;
+  pasajeroNombre: string;
+  pasajeroCedula: string;
+  ruta: string | null;
+  pais: string | null;
+  ciudad: string | null;
+  proveedorRed: string | null;
+  asn: number | null;
+  riesgoPuntaje: number;
+  riesgoNivel: 'BAJO' | 'MEDIO' | 'ALTO';
+  senales: string[];
+  distanciaGpsIpKm: number | null;
+}
+
+const SENAL_LABELS: Record<string, string> = {
+  ASN_CENTRO_DATOS: 'Centro de datos/VPN',
+  FUERA_DE_ECUADOR: 'Fuera de Ecuador',
+  ZONA_HORARIA_DISTINTA: 'Zona horaria distinta',
+  GPS_LEJOS_DE_IP: 'GPS lejos de la IP',
+  SIN_DATOS_GEO: 'Sin datos',
+};
+
 export const Dashboard = () => {
   const { user } = useAuth();
   const [stats, setStats] = useState<Stats | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [riesgos, setRiesgos] = useState<CompraRiesgoRow[]>([]);
+  const [riesgosLoading, setRiesgosLoading] = useState(false);
+  const [riesgosError, setRiesgosError] = useState<string | null>(null);
+
+  const loadRiesgos = useCallback(async () => {
+    if (!user || (user.role !== 'ADMIN' && user.role !== 'COOPERATIVA')) return;
+    setRiesgosLoading(true);
+    setRiesgosError(null);
+    try {
+      const data = await apiFetch<CompraRiesgoRow[]>('/admin/compras-riesgo?limit=10');
+      setRiesgos(data);
+    } catch (err) {
+      setRiesgosError(
+        err instanceof Error ? err.message : 'No se pudo cargar la auditoría geográfica de compras.'
+      );
+    } finally {
+      setRiesgosLoading(false);
+    }
+  }, [user]);
 
   const loadStats = useCallback(async () => {
     if (!user || (user.role !== 'ADMIN' && user.role !== 'COOPERATIVA')) return;
@@ -84,10 +129,11 @@ export const Dashboard = () => {
 
   useEffect(() => {
     void loadStats();
-  }, [loadStats]);
+    void loadRiesgos();
+  }, [loadStats, loadRiesgos]);
 
   if (!user) return null;
-  if (user.role === 'USUARIO') return <Navigate to="/dashboard/boletos" replace />;
+  if (user.role === 'USUARIO') return <PasajeroInicio />;
   if (user.role === 'CONDUCTOR') return <Navigate to="/dashboard/conductor" replace />;
 
   const isCoop = user.role === 'COOPERATIVA';
@@ -428,6 +474,100 @@ export const Dashboard = () => {
           </figure>
         </div>
       )}
+
+      <section className="gb-panel p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-bold text-surface-900">Compras con señales de riesgo</h2>
+            <p className="text-xs text-surface-600">
+              Solo informativo: las compras no se bloquean.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadRiesgos()}
+            disabled={riesgosLoading}
+            className="gb-btn-secondary text-xs"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${riesgosLoading ? 'motion-safe:animate-spin' : ''}`} aria-hidden="true" />
+            Actualizar registro
+          </button>
+        </div>
+
+        {riesgosError ? (
+          <ErrorBanner message={riesgosError} onRetry={() => void loadRiesgos()} />
+        ) : riesgosLoading && riesgos.length === 0 ? (
+          <div role="status" aria-live="polite" className="space-y-2 py-2">
+            <span className="sr-only">Cargando auditoría geográfica...</span>
+            <div className="h-10 w-full gb-skeleton" />
+            <div className="h-10 w-full gb-skeleton" />
+          </div>
+        ) : riesgos.length === 0 ? (
+          <p className="text-sm text-surface-600 py-4 text-center">
+            Aún no hay compras registradas con auditoría geográfica.
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-sm">
+              <caption className="sr-only">Auditoría geográfica reciente de compras de boletos</caption>
+              <thead>
+                <tr className="border-b border-surface-200 text-xs font-semibold text-surface-600">
+                  <th scope="col" className="py-2.5 pr-4">Fecha</th>
+                  <th scope="col" className="py-2.5 pr-4">Pasajero</th>
+                  <th scope="col" className="py-2.5 pr-4">Ruta</th>
+                  <th scope="col" className="py-2.5 pr-4">Ubicación</th>
+                  <th scope="col" className="py-2.5 pr-4">Proveedor de red</th>
+                  <th scope="col" className="py-2.5 pr-4">Nivel</th>
+                  <th scope="col" className="py-2.5">Señales</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-surface-100 tabular-nums">
+                {riesgos.map((r) => {
+                  const fechaDia = r.createdAt.slice(0, 10);
+                  const ubicacionTexto = [r.ciudad, r.pais].filter(Boolean).join(', ') || 'Sin datos';
+                  const redTexto = r.proveedorRed
+                    ? r.asn
+                      ? `${r.proveedorRed} (AS${r.asn})`
+                      : r.proveedorRed
+                    : r.asn
+                      ? `AS${r.asn}`
+                      : '—';
+                  const badgeClass =
+                    r.riesgoNivel === 'ALTO'
+                      ? 'bg-warning-100 text-warning-900 border border-warning-300'
+                      : r.riesgoNivel === 'MEDIO'
+                        ? 'bg-brand-50 text-brand-800 border border-brand-200'
+                        : 'bg-surface-100 text-surface-700 border border-surface-300';
+                  return (
+                    <tr key={r.id}>
+                      <td className="py-3 pr-4 whitespace-nowrap text-surface-800">
+                        {formatTripDateShort(fechaDia)}
+                      </td>
+                      <td className="py-3 pr-4 text-surface-900">
+                        <div className="font-semibold">{r.pasajeroNombre}</div>
+                        <div className="text-xs text-surface-600">{r.pasajeroCedula}</div>
+                      </td>
+                      <td className="py-3 pr-4 text-surface-700">{r.ruta || '—'}</td>
+                      <td className="py-3 pr-4 text-surface-700 whitespace-nowrap">{ubicacionTexto}</td>
+                      <td className="py-3 pr-4 text-surface-700">{redTexto}</td>
+                      <td className="py-3 pr-4 whitespace-nowrap">
+                        <span className={`inline-flex items-center text-xs font-bold px-2 py-0.5 rounded-md ${badgeClass}`}>
+                          {r.riesgoNivel} ({r.riesgoPuntaje})
+                        </span>
+                      </td>
+                      <td className="py-3 text-xs text-surface-700">
+                        {r.senales.length > 0
+                          ? r.senales.map((s) => SENAL_LABELS[s] || s).join(', ')
+                          : 'Sin alertas'}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </div>
   );
 };

@@ -200,6 +200,9 @@ export default {
       await db.delete(schema.rateLimits).where(lte(schema.rateLimits.expiresAt, now));
       await db.delete(schema.session).where(lte(schema.session.expiresAt, now));
       await db.delete(schema.verification).where(lte(schema.verification.expiresAt, now));
+      await db
+        .delete(schema.comprasGeoAuditoria)
+        .where(lte(schema.comprasGeoAuditoria.createdAt, new Date(Date.now() - 180 * 86400_000)));
 
       const emailQueue = new WorkerEmailQueue(config, workerPdfGenerator, db, (p) => ctx.waitUntil(p));
       const emailResult = await emailQueue.processPendingRetries(10);

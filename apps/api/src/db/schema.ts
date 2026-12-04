@@ -99,6 +99,8 @@ export const cooperativas = pgTable('cooperativas', {
 export const ciudades = pgTable('ciudades', {
   id: serial('id').primaryKey(),
   nombre: text('nombre').notNull().unique(),
+  latitud: doublePrecision('latitud'),
+  longitud: doublePrecision('longitud'),
   activo: boolean('activo').notNull().default(true),
 });
 
@@ -300,4 +302,36 @@ export const cooperativaAccesosCorreo = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex('uk_coop_acceso_correo').on(t.cooperativaRuc, t.email)]
+);
+
+export const comprasGeoAuditoria = pgTable(
+  'compras_geo_auditoria',
+  {
+    id: serial('id').primaryKey(),
+    boletoId: integer('boleto_id').references(() => boletos.id, { onDelete: 'set null' }),
+    usuarioId: text('usuario_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    pais: text('pais'),
+    region: text('region'),
+    ciudad: text('ciudad'),
+    asn: integer('asn'),
+    proveedorRed: text('proveedor_red'),
+    zonaHorariaIp: text('zona_horaria_ip'),
+    zonaHorariaCliente: text('zona_horaria_cliente'),
+    ipLatitud: doublePrecision('ip_latitud'),
+    ipLongitud: doublePrecision('ip_longitud'),
+    gpsLatitud: doublePrecision('gps_latitud'),
+    gpsLongitud: doublePrecision('gps_longitud'),
+    distanciaGpsIpKm: integer('distancia_gps_ip_km'),
+    riesgoPuntaje: integer('riesgo_puntaje').notNull().default(0),
+    riesgoNivel: text('riesgo_nivel').notNull().default('BAJO'),
+    senalesJson: text('senales_json').notNull().default('[]'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('idx_geo_aud_usuario_created').on(t.usuarioId, t.createdAt),
+    index('idx_geo_aud_boleto_id').on(t.boletoId),
+    index('idx_geo_aud_created').on(t.createdAt),
+  ]
 );

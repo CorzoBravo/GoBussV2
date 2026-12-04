@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { ArrowLeftRight, Calendar, MapPin, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch, getLocalTodayIso } from '../../services/api';
@@ -25,10 +26,18 @@ interface HorarioDisponible {
 
 export const BoletosList = () => {
   const today = getLocalTodayIso();
+  const [searchParams] = useSearchParams();
+  const qOrigen = searchParams.get('origenId')?.trim() || '';
+  const qDestino = searchParams.get('destinoId')?.trim() || '';
+  const qFechaRaw = searchParams.get('fecha')?.trim() || '';
+  const qFecha = /^\d{4}-\d{2}-\d{2}$/.test(qFechaRaw) && qFechaRaw >= today ? qFechaRaw : '';
+  const hasInitialRouteParams = Boolean(qOrigen && qDestino && qOrigen !== qDestino);
+  const autoSearchedRef = useRef(false);
+
   const [ciudades, setCiudades] = useState<Ciudad[]>([]);
   const [origenId, setOrigenId] = useState('');
   const [destinoId, setDestinoId] = useState('');
-  const [fecha, setFecha] = useState(today);
+  const [fecha, setFecha] = useState(qFecha || today);
   const [horaMin, setHoraMin] = useState('');
   const [buscado, setBuscado] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -41,6 +50,15 @@ export const BoletosList = () => {
     try {
       const c = await apiFetch<Ciudad[]>('/rutas/ciudades');
       setCiudades(c);
+      if (hasInitialRouteParams) {
+        const hasO = c.some((item) => String(item.id) === qOrigen);
+        const hasD = c.some((item) => String(item.id) === qDestino);
+        if (hasO && hasD) {
+          setOrigenId(qOrigen);
+          setDestinoId(qDestino);
+          return;
+        }
+      }
       if (c.length >= 2) {
         setOrigenId((prev) => prev || String(c[0].id));
         setDestinoId((prev) => prev || String(c[1].id));
@@ -48,7 +66,7 @@ export const BoletosList = () => {
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'No pudimos cargar el catálogo de ciudades.');
     }
-  }, []);
+  }, [hasInitialRouteParams, qOrigen, qDestino]);
 
   useEffect(() => {
     void loadCiudades();
@@ -77,6 +95,20 @@ export const BoletosList = () => {
       setLoading(false);
     }
   }, [origenId, destinoId, fecha, horaMin]);
+
+  useEffect(() => {
+    if (
+      !autoSearchedRef.current &&
+      hasInitialRouteParams &&
+      ciudades.length > 0 &&
+      origenId &&
+      destinoId &&
+      fecha
+    ) {
+      autoSearchedRef.current = true;
+      void executeSearch();
+    }
+  }, [hasInitialRouteParams, ciudades.length, origenId, destinoId, fecha, executeSearch]);
 
   const buscar = async (e: React.FormEvent) => {
     e.preventDefault();

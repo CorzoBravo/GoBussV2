@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, CheckCircle2, Radio, ShoppingCart, Ticket, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '../../services/api';
+import { buildPurchaseContext } from '../../services/geo';
 import { ErrorBanner } from '../../components/PageState';
 import { formatCurrencyEC, formatTripDateShort } from '../../utils/format';
 
@@ -195,6 +196,7 @@ export const AsientosModal = ({ isOpen, onClose, horarioId }: Props) => {
           horarioId,
           asientosNumeros: selectedNums,
           idempotencyKey: crypto.randomUUID(),
+          contexto: buildPurchaseContext(),
         }),
       });
       setSuccessBoleto(res);

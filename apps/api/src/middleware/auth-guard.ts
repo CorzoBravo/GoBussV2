@@ -10,6 +10,8 @@ import type { EmailQueueService } from '../services/email-queue-types';
 import type { PdfGenerator } from '../services/pdf-types';
 import type { PaymentGateway } from '../services/payment-gateway';
 import type { EdgeCacheService } from '../services/edge-cache';
+import type { FetchLike } from '../services/external-data';
+import type { RequestGeo } from '../services/geo-risk';
 import type { AppConfig } from '../config/env';
 
 export type AuthUserRecord = typeof schema.user.$inferSelect;
@@ -24,6 +26,8 @@ export interface AppDeps {
   payment: PaymentGateway;
   pdf: PdfGenerator;
   edgeCache?: EdgeCacheService;
+  resolveGeo?: (req: Request) => RequestGeo;
+  fetchExternal?: FetchLike;
   lockBackend?: 'durable-objects' | 'hyperdrive-postgres' | 'redis' | 'memory';
   ssePollIntervalMs?: number;
   sseMaxDurationMs?: number;

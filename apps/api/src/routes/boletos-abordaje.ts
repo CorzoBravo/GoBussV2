@@ -18,6 +18,7 @@ import {
   type AppEnv,
 } from '../middleware/auth-guard';
 import type { TicketPdfInput } from '../services/pdf-types';
+import { computeGeoRisk, readCloudflareGeo } from '../services/geo-risk';
 import { buildWalletMetadata, generateApplePkpassBuffer } from '../services/wallet-pass';
 import { hasHorarioDeparted, hoursUntilDeparture } from '../utils/datetime';
 
@@ -308,6 +309,53 @@ export function buildBoletosAbordajeRoutes(deps: AppDeps): Hono<AppEnv> {
       ticket: pdfInput,
       cooperativaNombre: String(info.coopNombre),
     });
+
+    try {
+      const geo = (deps.resolveGeo ?? readCloudflareGeo)(c.req.raw);
+      const ctx = parsed.data.contexto;
+      const gpsLat =
+        ctx?.latitud !== undefined && Number.isFinite(ctx.latitud)
+          ? Math.round(ctx.latitud * 100) / 100
+          : null;
+      const gpsLng =
+        ctx?.longitud !== undefined && Number.isFinite(ctx.longitud)
+          ? Math.round(ctx.longitud * 100) / 100
+          : null;
+      const risk = computeGeoRisk({
+        geo,
+        clientTimezone: ctx?.zonaHoraria ?? null,
+        gpsLat,
+        gpsLng,
+      });
+      await deps.db.insert(schema.comprasGeoAuditoria).values({
+        boletoId: boleto.id,
+        usuarioId: u.id,
+        pais: geo.country,
+        region: geo.region,
+        ciudad: geo.city,
+        asn: geo.asn,
+        proveedorRed: geo.asOrganization,
+        zonaHorariaIp: geo.timezone,
+        zonaHorariaCliente: ctx?.zonaHoraria ?? null,
+        ipLatitud: geo.latitude,
+        ipLongitud: geo.longitude,
+        gpsLatitud: gpsLat,
+        gpsLongitud: gpsLng,
+        distanciaGpsIpKm: risk.distanciaGpsIpKm,
+        riesgoPuntaje: risk.puntaje,
+        riesgoNivel: risk.nivel,
+        senalesJson: JSON.stringify(risk.senales),
+      });
+    } catch (auditErr) {
+      console.error(
+        JSON.stringify({
+          level: 'error',
+          event: 'geo_audit_failed',
+          boletoId: boleto.id,
+          error: auditErr instanceof Error ? auditErr.message : String(auditErr),
+        })
+      );
+    }
 
     return c.json(
       formatBoletoResponse(boleto, `${info.origen} - ${info.destino}`, horaSalida, String(info.coopNombre)),

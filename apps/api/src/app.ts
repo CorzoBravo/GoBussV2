@@ -7,6 +7,7 @@ import { buildCooperativasRoutes } from './routes/cooperativas';
 import { buildOperacionRoutes } from './routes/operacion';
 import { buildRutasHorariosRoutes } from './routes/rutas-horarios';
 import { buildBoletosAbordajeRoutes } from './routes/boletos-abordaje';
+import { buildUbicacionRoutes } from './routes/ubicacion';
 
 export function createApp(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
@@ -56,6 +57,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   api.route('/', buildOperacionRoutes(deps));
   api.route('/', buildRutasHorariosRoutes(deps));
   api.route('/', buildBoletosAbordajeRoutes(deps));
+  api.route('/', buildUbicacionRoutes(deps));
 
   app.route('/api', api);
 
