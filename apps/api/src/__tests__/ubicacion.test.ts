@@ -442,5 +442,15 @@ describe('Ubicación de pasajero, clima, alertas y auditoría geo de compras', (
     const remota = (await remotaRes.json()) as { latitud: number | null; longitud: number | null };
     expect(remota.latitud).toBe(-1.6636);
     expect(remota.longitud).toBe(-78.6546);
+
+    const geoAdminRes = await req('/api/rutas/ciudades/geocodificar?q=Loja', {}, adminCookies);
+    expect(geoAdminRes.status).toBe(200);
+    expect(await geoAdminRes.json()).toEqual({ latitud: -3.9931, longitud: -79.2042 });
+
+    const geoCoopRes = await req('/api/rutas/ciudades/geocodificar?q=Loja', {}, coopBCookies);
+    expect(geoCoopRes.status).toBe(403);
+
+    const geoShortRes = await req('/api/rutas/ciudades/geocodificar?q=a', {}, adminCookies);
+    expect(geoShortRes.status).toBe(400);
   });
 });

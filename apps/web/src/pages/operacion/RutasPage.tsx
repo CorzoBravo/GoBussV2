@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
+import { MapPin } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch } from '../../services/api';
 import { useCoopRucSelector } from './UnidadesPage';
+import { CityMapPicker } from '../../components/CityMapPicker';
 import { EmptyState, ErrorBanner, PageHeader, TableSkeleton } from '../../components/PageState';
 import { formatCurrencyEC } from '../../utils/format';
 
@@ -34,6 +36,13 @@ export const RutasPage = () => {
   const [editCityLat, setEditCityLat] = useState('');
   const [editCityLng, setEditCityLng] = useState('');
   const [savingCity, setSavingCity] = useState(false);
+
+  const [mapTarget, setMapTarget] = useState<{
+    mode: 'create' | 'edit';
+    cityName: string;
+    lat: number | null;
+    lng: number | null;
+  } | null>(null);
 
   const loadBase = useCallback(async () => {
     try {
@@ -264,10 +273,46 @@ export const RutasPage = () => {
                   className="gb-input"
                 />
               </div>
-              <button type="submit" className="gb-btn-secondary shrink-0">
-                Crear ciudad
-              </button>
+              <div className="flex flex-wrap gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const latNum = newCityLat.trim() !== '' ? Number(newCityLat) : NaN;
+                    const lngNum = newCityLng.trim() !== '' ? Number(newCityLng) : NaN;
+                    setMapTarget({
+                      mode: 'create',
+                      cityName: newCity.trim(),
+                      lat: Number.isFinite(latNum) ? latNum : null,
+                      lng: Number.isFinite(lngNum) ? lngNum : null,
+                    });
+                  }}
+                  className="gb-btn-secondary"
+                >
+                  <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
+                  Elegir en mapa
+                </button>
+                <button type="submit" className="gb-btn-secondary">
+                  Crear ciudad
+                </button>
+              </div>
             </div>
+            {newCityLat.trim() !== '' && newCityLng.trim() !== '' && (
+              <div className="text-xs text-surface-600 tabular-nums flex items-center gap-2">
+                <span>
+                  Ubicación seleccionada: {newCityLat}, {newCityLng}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewCityLat('');
+                    setNewCityLng('');
+                  }}
+                  className="text-brand-700 hover:underline font-medium"
+                >
+                  Limpiar
+                </button>
+              </div>
+            )}
             <details className="text-xs text-surface-600">
               <summary className="cursor-pointer font-medium text-surface-700 hover:text-surface-900">
                 Coordenadas manuales (opcional)
@@ -581,7 +626,25 @@ export const RutasPage = () => {
                   )}
 
                   {isEditingCity ? (
-                    <div className="inline-flex items-center gap-2 shrink-0">
+                    <div className="inline-flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={savingCity}
+                        onClick={() => {
+                          const latNum = editCityLat.trim() !== '' ? Number(editCityLat) : NaN;
+                          const lngNum = editCityLng.trim() !== '' ? Number(editCityLng) : NaN;
+                          setMapTarget({
+                            mode: 'edit',
+                            cityName: editCityName.trim(),
+                            lat: Number.isFinite(latNum) ? latNum : null,
+                            lng: Number.isFinite(lngNum) ? lngNum : null,
+                          });
+                        }}
+                        className="gb-btn-secondary text-xs py-1.5 px-3"
+                      >
+                        <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
+                        Mapa
+                      </button>
                       <button
                         type="button"
                         disabled={savingCity}
@@ -613,6 +676,26 @@ export const RutasPage = () => {
             })}
           </ul>
         </details>
+      )}
+
+      {mapTarget && (
+        <CityMapPicker
+          isOpen={true}
+          cityName={mapTarget.cityName}
+          initialLat={mapTarget.lat}
+          initialLng={mapTarget.lng}
+          onClose={() => setMapTarget(null)}
+          onConfirm={(coords) => {
+            if (mapTarget.mode === 'create') {
+              setNewCityLat(String(coords.latitud));
+              setNewCityLng(String(coords.longitud));
+            } else {
+              setEditCityLat(String(coords.latitud));
+              setEditCityLng(String(coords.longitud));
+            }
+            setMapTarget(null);
+          }}
+        />
       )}
     </div>
   );

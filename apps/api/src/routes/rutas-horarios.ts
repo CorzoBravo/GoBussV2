@@ -79,6 +79,21 @@ export function buildRutasHorariosRoutes(deps: AppDeps): Hono<AppEnv> {
     return res;
   });
 
+  app.get('/rutas/ciudades/geocodificar', authMw, requireRoles('ADMIN'), async (c) => {
+    const q = c.req.query('q')?.trim() || '';
+    if (q.length < 2) {
+      return c.json({ message: 'Ingresa al menos 2 caracteres para buscar' }, 400);
+    }
+    const resolved = await geocodeCiudadEcuador(deps.fetchExternal ?? fetch, q);
+    if (!resolved) {
+      return c.json(
+        { message: 'No encontramos esa ciudad en Ecuador. Haz clic directamente en el mapa.' },
+        404
+      );
+    }
+    return c.json({ latitud: resolved.latitud, longitud: resolved.longitud });
+  });
+
   app.post('/rutas/ciudades', authMw, requireRoles('ADMIN'), async (c) => {
     const parsed = CiudadCreateSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ message: parsed.error.issues[0]?.message || 'Datos inválidos' }, 400);
