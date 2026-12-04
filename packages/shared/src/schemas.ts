@@ -64,6 +64,12 @@ export const CiudadCreateSchema = z.object({
   longitud: z.number().min(-180).max(180).optional().nullable(),
 });
 
+export const CiudadUpdateSchema = z.object({
+  nombre: z.string().trim().min(2).max(60).optional(),
+  latitud: z.number().min(-90).max(90).optional().nullable(),
+  longitud: z.number().min(-180).max(180).optional().nullable(),
+});
+
 export const RutaGeneralCreateSchema = z.object({
   origenId: z.number().int().positive(),
   destinoId: z.number().int().positive(),
@@ -71,13 +77,19 @@ export const RutaGeneralCreateSchema = z.object({
   message: 'El origen y el destino no pueden ser iguales',
 });
 
+const PrecioTarifaSchema = z
+  .number({ message: 'Ingresa una tarifa numérica válida' })
+  .positive('El precio debe ser mayor a 0')
+  .max(1000, 'La tarifa máxima permitida es $1000.00')
+  .transform((v) => Math.round(v * 100) / 100);
+
 export const RutaFinalCreateSchema = z.object({
   rutaGeneralId: z.number().int().positive(),
-  precio: z.number().positive('El precio debe ser mayor a 0'),
+  precio: PrecioTarifaSchema,
 });
 
 export const RutaFinalUpdateSchema = z.object({
-  precio: z.number().positive(),
+  precio: PrecioTarifaSchema,
 });
 
 export const UnidadCreateSchema = z.object({

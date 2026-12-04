@@ -22,12 +22,17 @@ describe('GoBuss v2 E2E (Better Auth + Redis Locks + Typst + QR Ed25519 + Wallet
   let locks: MemorySeatLockManager;
   let db: ReturnType<typeof createPgliteDb>;
 
+  let adminCookies = '';
   let coopACookies = '';
   let pasajero1Cookies = '';
   let pasajero2Cookies = '';
   let conductorCookies = '';
   let conductorTempPass = '';
   let horarioId = 0;
+  let ciudadQuitoId = 0;
+  let ciudadCuencaId = 0;
+  let rutaGeneralId = 0;
+  let rutaFinalAId = 0;
 
   async function req(path: string, init: RequestInit = {}, cookies = '') {
     const headers = new Headers(init.headers);
@@ -94,7 +99,7 @@ describe('GoBuss v2 E2E (Better Auth + Redis Locks + Typst + QR Ed25519 + Wallet
       method: 'POST',
       body: JSON.stringify({ username: 'admin', password: 'AdminPassword123!' }),
     });
-    const adminCookies = extractCookies(adminLogin);
+    adminCookies = extractCookies(adminLogin);
     expect(adminLogin.status).toBe(200);
 
     // Crear Cooperativa A y B y aprobarlas
@@ -133,6 +138,10 @@ describe('GoBuss v2 E2E (Better Auth + Redis Locks + Typst + QR Ed25519 + Wallet
     const c2 = await (await req('/api/rutas/ciudades', { method: 'POST', body: JSON.stringify({ nombre: 'Cuenca' }) }, adminCookies)).json() as { id: number };
     const rg = await (await req('/api/rutas/generales', { method: 'POST', body: JSON.stringify({ origenId: c1.id, destinoId: c2.id }) }, adminCookies)).json() as { id: number };
     const rf = await (await req('/api/rutas/cooperativas/9900000000001', { method: 'POST', body: JSON.stringify({ rutaGeneralId: rg.id, precio: 15 }) }, coopACookies)).json() as { id: number };
+    ciudadQuitoId = c1.id;
+    ciudadCuencaId = c2.id;
+    rutaGeneralId = rg.id;
+    rutaFinalAId = rf.id;
     const uni = await (await req('/api/cooperativas/9900000000001/unidades', { method: 'POST', body: JSON.stringify({ numero: 10, placa: 'PBA-1234', capacidad: 10 }) }, coopACookies)).json() as { id: number };
 
     const condRes = await req(
@@ -561,5 +570,90 @@ describe('GoBuss v2 E2E (Better Auth + Redis Locks + Typst + QR Ed25519 + Wallet
       coopACookies
     );
     expect(validRange.status).toBe(200);
+  });
+
+  test('tarifas con centavos exactos, rechazo de duplicados y edición exclusiva para ADMIN', async () => {
+    // 1. Ruta cooperativa duplicada -> 409
+    const dupFinal = await req(
+      '/api/rutas/cooperativas/9900000000001',
+      { method: 'POST', body: JSON.stringify({ rutaGeneralId, precio: 15 }) },
+      coopACookies
+    );
+    expect(dupFinal.status).toBe(409);
+
+    // 2. Ruta general duplicada -> 409
+    const dupGen = await req(
+      '/api/rutas/generales',
+      { method: 'POST', body: JSON.stringify({ origenId: ciudadQuitoId, destinoId: ciudadCuencaId }) },
+      adminCookies
+    );
+    expect(dupGen.status).toBe(409);
+
+    // 3. Cooperativa no puede editar ni eliminar una ruta ya creada -> 403
+    const coopPut = await req(
+      `/api/rutas/cooperativas/9900000000001/${rutaFinalAId}`,
+      { method: 'PUT', body: JSON.stringify({ precio: 3.35 }) },
+      coopACookies
+    );
+    expect(coopPut.status).toBe(403);
+
+    const coopDel = await req(
+      `/api/rutas/cooperativas/9900000000001/${rutaFinalAId}`,
+      { method: 'DELETE' },
+      coopACookies
+    );
+    expect(coopDel.status).toBe(403);
+
+    // 4. Crear nueva ruta con tarifa exacta de centavos (3.35) y editarla como ADMIN
+    const siRes = await req(
+      '/api/rutas/ciudades',
+      { method: 'POST', body: JSON.stringify({ nombre: 'Santa Isabel', latitud: -3.274, longitud: -79.315 }) },
+      adminCookies
+    );
+    expect(siRes.status).toBe(201);
+    const siCity = (await siRes.json()) as { id: number };
+
+    const newGenRes = await req(
+      '/api/rutas/generales',
+      { method: 'POST', body: JSON.stringify({ origenId: ciudadCuencaId, destinoId: siCity.id }) },
+      adminCookies
+    );
+    expect(newGenRes.status).toBe(201);
+    const newGen = (await newGenRes.json()) as { id: number };
+
+    const newFinRes = await req(
+      '/api/rutas/cooperativas/9900000000001',
+      { method: 'POST', body: JSON.stringify({ rutaGeneralId: newGen.id, precio: 325 }) },
+      coopACookies
+    );
+    expect(newFinRes.status).toBe(201);
+    const newFin = (await newFinRes.json()) as { id: number };
+
+    const adminPut = await req(
+      `/api/rutas/cooperativas/9900000000001/${newFin.id}`,
+      { method: 'PUT', body: JSON.stringify({ precio: 3.35 }) },
+      adminCookies
+    );
+    expect(adminPut.status).toBe(200);
+    const updatedFin = (await adminPut.json()) as { precio: number };
+    expect(updatedFin.precio).toBe(3.35);
+
+    // 5. Edición de ciudad: 403 para cooperativa, 200 para ADMIN
+    const coopEditCity = await req(
+      `/api/rutas/ciudades/${siCity.id}`,
+      { method: 'PUT', body: JSON.stringify({ nombre: 'Santa Isabel Azuay' }) },
+      coopACookies
+    );
+    expect(coopEditCity.status).toBe(403);
+
+    const adminEditCity = await req(
+      `/api/rutas/ciudades/${siCity.id}`,
+      { method: 'PUT', body: JSON.stringify({ nombre: 'Santa Isabel Azuay', latitud: -3.275, longitud: -79.316 }) },
+      adminCookies
+    );
+    expect(adminEditCity.status).toBe(200);
+    const updatedCity = (await adminEditCity.json()) as { nombre: string; latitud: number };
+    expect(updatedCity.nombre).toBe('Santa Isabel Azuay');
+    expect(updatedCity.latitud).toBe(-3.275);
   });
 });

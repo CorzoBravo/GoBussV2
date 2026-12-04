@@ -3,6 +3,7 @@ import { streamSSE } from 'hono/streaming';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import {
   CiudadCreateSchema,
+  CiudadUpdateSchema,
   HorarioCreateSchema,
   RutaFinalCreateSchema,
   RutaFinalUpdateSchema,
@@ -110,6 +111,62 @@ export function buildRutasHorariosRoutes(deps: AppDeps): Hono<AppEnv> {
     return c.json(created, 201);
   });
 
+  app.put('/rutas/ciudades/:id', authMw, requireRoles('ADMIN'), async (c) => {
+    const id = Number(c.req.param('id'));
+    if (!Number.isInteger(id) || id <= 0) {
+      return c.json({ message: 'ID de ciudad inválido' }, 400);
+    }
+
+    const parsed = CiudadUpdateSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ message: parsed.error.issues[0]?.message || 'Datos inválidos' }, 400);
+    }
+
+    const existing = await deps.db.query.ciudades.findFirst({
+      where: eq(schema.ciudades.id, id),
+    });
+    if (!existing) return c.json({ message: 'Ciudad no encontrada' }, 404);
+
+    if (parsed.data.nombre) {
+      const dup = await deps.db.execute(
+        sql`SELECT id FROM ciudades WHERE id <> ${id} AND lower(nombre) = lower(${parsed.data.nombre}) LIMIT 1`
+      );
+      if (extractRows(dup).length > 0) {
+        return c.json({ message: 'Ya existe otra ciudad con ese nombre' }, 409);
+      }
+    }
+
+    const nextNombre = parsed.data.nombre ?? existing.nombre;
+    let nextLat = parsed.data.latitud !== undefined ? parsed.data.latitud : existing.latitud;
+    let nextLng = parsed.data.longitud !== undefined ? parsed.data.longitud : existing.longitud;
+
+    if (
+      parsed.data.nombre &&
+      parsed.data.latitud === undefined &&
+      parsed.data.longitud === undefined &&
+      (nextLat === null || nextLng === null)
+    ) {
+      const resolved = await geocodeCiudadEcuador(deps.fetchExternal ?? fetch, nextNombre);
+      if (resolved) {
+        nextLat = resolved.latitud;
+        nextLng = resolved.longitud;
+      }
+    }
+
+    const [updated] = await deps.db
+      .update(schema.ciudades)
+      .set({
+        nombre: nextNombre,
+        latitud: nextLat,
+        longitud: nextLng,
+      })
+      .where(eq(schema.ciudades.id, id))
+      .returning();
+
+    await deps.edgeCache?.invalidatePaths(['/api/rutas/ciudades', '/api/rutas/generales']);
+    return c.json(updated);
+  });
+
   app.delete('/rutas/ciudades/:id', authMw, requireRoles('ADMIN'), async (c) => {
     const id = Number(c.req.param('id'));
     const [deleted] = await deps.db
@@ -146,10 +203,31 @@ export function buildRutasHorariosRoutes(deps: AppDeps): Hono<AppEnv> {
     const parsed = RutaGeneralCreateSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ message: parsed.error.issues[0]?.message || 'Datos inválidos' }, 400);
 
-    const [created] = await deps.db
-      .insert(schema.rutasGenerales)
-      .values({ origenId: parsed.data.origenId, destinoId: parsed.data.destinoId })
-      .returning();
+    const existing = await deps.db.query.rutasGenerales.findFirst({
+      where: and(
+        eq(schema.rutasGenerales.origenId, parsed.data.origenId),
+        eq(schema.rutasGenerales.destinoId, parsed.data.destinoId)
+      ),
+    });
+
+    let routeId: number;
+    if (existing) {
+      if (existing.activo) {
+        return c.json({ message: 'Esta ruta general ya existe' }, 409);
+      }
+      const [reactivated] = await deps.db
+        .update(schema.rutasGenerales)
+        .set({ activo: true })
+        .where(eq(schema.rutasGenerales.id, existing.id))
+        .returning();
+      routeId = reactivated.id;
+    } else {
+      const [created] = await deps.db
+        .insert(schema.rutasGenerales)
+        .values({ origenId: parsed.data.origenId, destinoId: parsed.data.destinoId })
+        .returning();
+      routeId = created.id;
+    }
 
     const full = await deps.db.execute(sql`
       SELECT
@@ -159,7 +237,7 @@ export function buildRutasHorariosRoutes(deps: AppDeps): Hono<AppEnv> {
       FROM rutas_generales rg
       JOIN ciudades co ON co.id = rg.origen_id
       JOIN ciudades cd ON cd.id = rg.destino_id
-      WHERE rg.id = ${created.id}
+      WHERE rg.id = ${routeId}
     `);
     const rows = extractRows(full);
     await deps.edgeCache?.invalidatePaths(['/api/rutas/generales']);
@@ -199,6 +277,30 @@ export function buildRutasHorariosRoutes(deps: AppDeps): Hono<AppEnv> {
     const parsed = RutaFinalCreateSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ message: parsed.error.issues[0]?.message || 'Datos inválidos' }, 400);
 
+    const existing = await deps.db.query.rutasFinales.findFirst({
+      where: and(
+        eq(schema.rutasFinales.cooperativaRuc, ruc),
+        eq(schema.rutasFinales.rutaGeneralId, parsed.data.rutaGeneralId)
+      ),
+    });
+    if (existing) {
+      if (existing.activo) {
+        return c.json(
+          {
+            message:
+              'Esta ruta ya está registrada para la cooperativa. Si necesitas corregir la tarifa, debe editarla un administrador.',
+          },
+          409
+        );
+      }
+      const [reactivated] = await deps.db
+        .update(schema.rutasFinales)
+        .set({ activo: true, precio: parsed.data.precio })
+        .where(eq(schema.rutasFinales.id, existing.id))
+        .returning();
+      return c.json(reactivated, 201);
+    }
+
     const [created] = await deps.db
       .insert(schema.rutasFinales)
       .values({
@@ -210,14 +312,16 @@ export function buildRutasHorariosRoutes(deps: AppDeps): Hono<AppEnv> {
     return c.json(created, 201);
   });
 
-  app.put('/rutas/cooperativas/:ruc/:rutaId', authMw, requireRoles('ADMIN', 'COOPERATIVA'), async (c) => {
+  app.put('/rutas/cooperativas/:ruc/:rutaId', authMw, requireRoles('ADMIN'), async (c) => {
     const ruc = c.req.param('ruc');
     const rutaId = Number(c.req.param('rutaId'));
     const denied = ensureCoopAccess(c, ruc);
     if (denied) return denied;
 
     const parsed = RutaFinalUpdateSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ message: 'Datos inválidos' }, 400);
+    if (!parsed.success) {
+      return c.json({ message: parsed.error.issues[0]?.message || 'Tarifa inválida' }, 400);
+    }
 
     const [updated] = await deps.db
       .update(schema.rutasFinales)
@@ -228,7 +332,7 @@ export function buildRutasHorariosRoutes(deps: AppDeps): Hono<AppEnv> {
     return c.json(updated);
   });
 
-  app.delete('/rutas/cooperativas/:ruc/:rutaId', authMw, requireRoles('ADMIN', 'COOPERATIVA'), async (c) => {
+  app.delete('/rutas/cooperativas/:ruc/:rutaId', authMw, requireRoles('ADMIN'), async (c) => {
     const ruc = c.req.param('ruc');
     const rutaId = Number(c.req.param('rutaId'));
     const denied = ensureCoopAccess(c, ruc);

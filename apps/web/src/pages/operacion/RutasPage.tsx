@@ -5,9 +5,16 @@ import { useCoopRucSelector } from './UnidadesPage';
 import { EmptyState, ErrorBanner, PageHeader, TableSkeleton } from '../../components/PageState';
 import { formatCurrencyEC } from '../../utils/format';
 
+interface CiudadItem {
+  id: number;
+  nombre: string;
+  latitud?: number | null;
+  longitud?: number | null;
+}
+
 export const RutasPage = () => {
   const { ruc, setRuc, coops, isAdmin } = useCoopRucSelector();
-  const [ciudades, setCiudades] = useState<Array<{ id: number; nombre: string }>>([]);
+  const [ciudades, setCiudades] = useState<CiudadItem[]>([]);
   const [generales, setGenerales] = useState<Array<{ id: number; origen: { nombre: string }; destino: { nombre: string } }>>([]);
   const [finales, setFinales] = useState<Array<{ id: number; precio: number; rutaGeneral: { origen: { nombre: string }; destino: { nombre: string } } }>>([]);
   const [loading, setLoading] = useState(false);
@@ -17,6 +24,16 @@ export const RutasPage = () => {
   const [newCityLng, setNewCityLng] = useState('');
   const [genForm, setGenForm] = useState({ origenId: '', destinoId: '' });
   const [finForm, setFinForm] = useState({ rutaGeneralId: '', precio: '15' });
+
+  const [editingRutaId, setEditingRutaId] = useState<number | null>(null);
+  const [editingPrecio, setEditingPrecio] = useState('');
+  const [savingRuta, setSavingRuta] = useState(false);
+
+  const [editingCityId, setEditingCityId] = useState<number | null>(null);
+  const [editCityName, setEditCityName] = useState('');
+  const [editCityLat, setEditCityLat] = useState('');
+  const [editCityLng, setEditCityLng] = useState('');
+  const [savingCity, setSavingCity] = useState(false);
 
   const loadBase = useCallback(async () => {
     try {
@@ -110,6 +127,89 @@ export const RutasPage = () => {
       toast.success('Tarifa asignada a la cooperativa');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Error al asignar tarifa');
+    }
+  };
+
+  const startEditRuta = (id: number, precio: number) => {
+    setEditingRutaId(id);
+    setEditingPrecio(String(precio));
+  };
+
+  const saveEditRuta = async (rutaId: number) => {
+    const val = Number(editingPrecio);
+    if (!Number.isFinite(val) || val <= 0) {
+      toast.error('Ingresa una tarifa numérica válida mayor a 0');
+      return;
+    }
+    setSavingRuta(true);
+    try {
+      await apiFetch(`/rutas/cooperativas/${ruc}/${rutaId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ precio: val }),
+      });
+      setEditingRutaId(null);
+      await loadCoop();
+      toast.success('Tarifa actualizada');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Error al actualizar tarifa');
+    } finally {
+      setSavingRuta(false);
+    }
+  };
+
+  const deleteRuta = async (rutaId: number) => {
+    try {
+      await apiFetch(`/rutas/cooperativas/${ruc}/${rutaId}`, { method: 'DELETE' });
+      await loadCoop();
+      toast.success('Ruta eliminada de la cooperativa');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Error al eliminar ruta');
+    }
+  };
+
+  const startEditCity = (c: CiudadItem) => {
+    setEditingCityId(c.id);
+    setEditCityName(c.nombre);
+    setEditCityLat(c.latitud != null ? String(c.latitud) : '');
+    setEditCityLng(c.longitud != null ? String(c.longitud) : '');
+  };
+
+  const saveEditCity = async (cityId: number) => {
+    if (!editCityName.trim()) {
+      toast.error('El nombre de la ciudad es requerido');
+      return;
+    }
+    const payload: { nombre: string; latitud?: number | null; longitud?: number | null } = {
+      nombre: editCityName.trim(),
+    };
+    const latTrim = editCityLat.trim();
+    const lngTrim = editCityLng.trim();
+    if (latTrim !== '' && lngTrim !== '') {
+      const latNum = Number(latTrim);
+      const lngNum = Number(lngTrim);
+      if (!Number.isFinite(latNum) || !Number.isFinite(lngNum)) {
+        toast.error('Coordenadas inválidas');
+        return;
+      }
+      payload.latitud = latNum;
+      payload.longitud = lngNum;
+    } else if (latTrim === '' && lngTrim === '') {
+      payload.latitud = null;
+      payload.longitud = null;
+    }
+    setSavingCity(true);
+    try {
+      await apiFetch(`/rutas/ciudades/${cityId}`, {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+      setEditingCityId(null);
+      await Promise.all([loadBase(), loadCoop()]);
+      toast.success('Ciudad actualizada');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Error al actualizar ciudad');
+    } finally {
+      setSavingCity(false);
     }
   };
 
@@ -305,8 +405,11 @@ export const RutasPage = () => {
               name="precio"
               required
               type="number"
-              min="0.5"
-              step="0.5"
+              min="0.01"
+              max="1000"
+              step="0.01"
+              inputMode="decimal"
+              placeholder="Ej. 3.35"
               value={finForm.precio}
               onChange={(e) => setFinForm({ ...finForm, precio: e.target.value })}
               className="gb-input tabular-nums"
@@ -342,23 +445,174 @@ export const RutasPage = () => {
                 <th scope="col" className="p-4 text-right">
                   Tarifa
                 </th>
+                {isAdmin && (
+                  <th scope="col" className="p-4 text-right">
+                    Acciones
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-surface-100 tabular-nums">
-              {finales.map((r) => (
-                <tr key={r.id}>
-                  <td className="p-4 font-mono whitespace-nowrap">#{r.id}</td>
-                  <td className="p-4 font-semibold text-surface-900">
-                    {r.rutaGeneral.origen.nombre} → {r.rutaGeneral.destino.nombre}
-                  </td>
-                  <td className="p-4 font-bold text-brand-700 text-right whitespace-nowrap">
-                    {formatCurrencyEC(r.precio)}
-                  </td>
-                </tr>
-              ))}
+              {finales.map((r) => {
+                const isEditing = isAdmin && editingRutaId === r.id;
+                return (
+                  <tr key={r.id}>
+                    <td className="p-4 font-mono whitespace-nowrap">#{r.id}</td>
+                    <td className="p-4 font-semibold text-surface-900">
+                      {r.rutaGeneral.origen.nombre} → {r.rutaGeneral.destino.nombre}
+                    </td>
+                    <td className="p-4 font-bold text-brand-700 text-right whitespace-nowrap">
+                      {isEditing ? (
+                        <input
+                          type="number"
+                          min="0.01"
+                          max="1000"
+                          step="0.01"
+                          inputMode="decimal"
+                          aria-label={`Nueva tarifa para ${r.rutaGeneral.origen.nombre} a ${r.rutaGeneral.destino.nombre}`}
+                          value={editingPrecio}
+                          onChange={(e) => setEditingPrecio(e.target.value)}
+                          className="gb-input w-28 text-right tabular-nums inline-block"
+                        />
+                      ) : (
+                        formatCurrencyEC(r.precio)
+                      )}
+                    </td>
+                    {isAdmin && (
+                      <td className="p-4 text-right whitespace-nowrap">
+                        {isEditing ? (
+                          <div className="inline-flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={savingRuta}
+                              onClick={() => void saveEditRuta(r.id)}
+                              className="gb-btn-primary text-xs py-1.5 px-3"
+                            >
+                              {savingRuta ? 'Guardando...' : 'Guardar'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={savingRuta}
+                              onClick={() => setEditingRutaId(null)}
+                              className="gb-btn-secondary text-xs py-1.5 px-3"
+                            >
+                              Cancelar
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="inline-flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => startEditRuta(r.id, r.precio)}
+                              className="gb-btn-secondary text-xs py-1.5 px-3"
+                            >
+                              Editar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void deleteRuta(r.id)}
+                              className="text-xs font-semibold text-danger-700 hover:underline px-2 py-1.5"
+                            >
+                              Eliminar
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
+      )}
+
+      {isAdmin && ciudades.length > 0 && (
+        <details className="gb-panel p-4">
+          <summary className="cursor-pointer text-sm font-bold text-surface-900">
+            Ciudades registradas ({ciudades.length})
+          </summary>
+          <ul className="mt-3 divide-y divide-surface-200 text-sm">
+            {ciudades.map((c) => {
+              const isEditingCity = editingCityId === c.id;
+              return (
+                <li key={c.id} className="py-2.5 flex flex-wrap items-center justify-between gap-3">
+                  {isEditingCity ? (
+                    <div className="flex-1 grid grid-cols-1 sm:grid-cols-4 gap-2 items-center">
+                      <input
+                        type="text"
+                        aria-label="Nombre de la ciudad"
+                        value={editCityName}
+                        onChange={(e) => setEditCityName(e.target.value)}
+                        className="gb-input sm:col-span-2"
+                      />
+                      <input
+                        type="number"
+                        step="any"
+                        min="-90"
+                        max="90"
+                        placeholder="Latitud"
+                        aria-label="Latitud"
+                        value={editCityLat}
+                        onChange={(e) => setEditCityLat(e.target.value)}
+                        className="gb-input tabular-nums"
+                      />
+                      <input
+                        type="number"
+                        step="any"
+                        min="-180"
+                        max="180"
+                        placeholder="Longitud"
+                        aria-label="Longitud"
+                        value={editCityLng}
+                        onChange={(e) => setEditCityLng(e.target.value)}
+                        className="gb-input tabular-nums"
+                      />
+                    </div>
+                  ) : (
+                    <div className="min-w-0">
+                      <span className="font-semibold text-surface-900">{c.nombre}</span>
+                      <span className="ml-2 text-xs text-surface-600 tabular-nums">
+                        {c.latitud != null && c.longitud != null
+                          ? `${c.latitud}, ${c.longitud}`
+                          : 'Sin coordenadas'}
+                      </span>
+                    </div>
+                  )}
+
+                  {isEditingCity ? (
+                    <div className="inline-flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={savingCity}
+                        onClick={() => void saveEditCity(c.id)}
+                        className="gb-btn-primary text-xs py-1.5 px-3"
+                      >
+                        {savingCity ? 'Guardando...' : 'Guardar'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingCity}
+                        onClick={() => setEditingCityId(null)}
+                        className="gb-btn-secondary text-xs py-1.5 px-3"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => startEditCity(c)}
+                      className="gb-btn-secondary text-xs py-1.5 px-3 shrink-0"
+                    >
+                      Editar
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </details>
       )}
     </div>
   );
