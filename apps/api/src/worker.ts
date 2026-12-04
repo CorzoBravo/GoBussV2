@@ -198,6 +198,8 @@ export default {
       const now = new Date();
       await db.delete(schema.seatLocks).where(lte(schema.seatLocks.expiresAt, now));
       await db.delete(schema.rateLimits).where(lte(schema.rateLimits.expiresAt, now));
+      await db.delete(schema.session).where(lte(schema.session.expiresAt, now));
+      await db.delete(schema.verification).where(lte(schema.verification.expiresAt, now));
 
       const emailQueue = new WorkerEmailQueue(config, workerPdfGenerator, db, (p) => ctx.waitUntil(p));
       const emailResult = await emailQueue.processPendingRetries(10);
