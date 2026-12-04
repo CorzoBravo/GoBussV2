@@ -395,20 +395,15 @@ export function buildUbicacionRoutes(deps: AppDeps): Hono<AppEnv> {
     }
   });
 
-  // Auditoría informativa de riesgo geográfico por compra (solo ADMIN y COOPERATIVA)
-  app.get('/admin/compras-riesgo', authMw, requireRoles('ADMIN', 'COOPERATIVA'), async (c) => {
-    const cur = c.get('currentUser');
+  // Auditoría informativa de riesgo geográfico por compra (solo ADMIN, solo MEDIO/ALTO)
+  app.get('/admin/compras-riesgo', authMw, requireRoles('ADMIN'), async (c) => {
     const rawLimit = Number(c.req.query('limit') || 20);
     const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, Math.trunc(rawLimit))) : 20;
     const nivelRaw = c.req.query('nivel')?.trim().toUpperCase();
-    if (nivelRaw && !['BAJO', 'MEDIO', 'ALTO'].includes(nivelRaw)) {
-      return c.json({ message: 'Nivel de riesgo inválido. Usa BAJO, MEDIO o ALTO.' }, 400);
+    if (nivelRaw && !['MEDIO', 'ALTO'].includes(nivelRaw)) {
+      return c.json({ message: 'Nivel de riesgo inválido. Usa MEDIO o ALTO.' }, 400);
     }
 
-    const coopFilter =
-      cur.role === 'COOPERATIVA' && cur.cooperativaRuc
-        ? sql`AND rf.cooperativa_ruc = ${cur.cooperativaRuc}`
-        : sql``;
     const nivelFilter = nivelRaw ? sql`AND a.riesgo_nivel = ${nivelRaw}` : sql``;
 
     const res = await deps.db.execute(sql`
@@ -438,8 +433,7 @@ export function buildUbicacionRoutes(deps: AppDeps): Hono<AppEnv> {
       LEFT JOIN rutas_generales rg ON rg.id = rf.ruta_general_id
       LEFT JOIN ciudades co ON co.id = rg.origen_id
       LEFT JOIN ciudades cd ON cd.id = rg.destino_id
-      WHERE 1 = 1
-        ${coopFilter}
+      WHERE a.riesgo_nivel IN ('MEDIO', 'ALTO')
         ${nivelFilter}
       ORDER BY a.created_at DESC, a.id DESC
       LIMIT ${limit}

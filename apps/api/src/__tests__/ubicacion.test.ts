@@ -84,6 +84,11 @@ describe('Ubicación de pasajero, clima, alertas y auditoría geo de compras', (
         const feriadoFecha = shiftIsoDay(hoy, 5);
         return Response.json([{ date: feriadoFecha, localName: 'Feriado de Prueba' }]);
       }
+      if (url.includes('geocoding-api.open-meteo.com')) {
+        return Response.json({
+          results: [{ latitude: -1.6636, longitude: -78.6546, country_code: 'EC' }],
+        });
+      }
       if (url.includes('api.open-meteo.com')) {
         if (failWeather) return new Response('error', { status: 503 });
         return Response.json({
@@ -278,7 +283,32 @@ describe('Ubicación de pasajero, clima, alertas y auditoría geo de compras', (
     };
   });
 
-  test('registra compra desde VPN/US sin bloquearla y expone auditoría aislada en /admin/compras-riesgo', async () => {
+  test('audita solo compras MEDIO/ALTO sin bloquearlas y restringe /admin/compras-riesgo a ADMIN', async () => {
+    // 1. Compra con riesgo BAJO (IP residencial EC) no escribe en compras_geo_auditoria
+    const lockLow = await req(
+      '/api/reservas',
+      { method: 'POST', body: JSON.stringify({ horarioId: horarioHoyId, asientosNumeros: [2] }) },
+      pasajeroCookies
+    );
+    expect(lockLow.status).toBe(200);
+    const buyLowRes = await req(
+      '/api/boletos',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          horarioId: horarioHoyId,
+          asientosNumeros: [2],
+          contexto: { zonaHoraria: 'America/Guayaquil' },
+        }),
+      },
+      pasajeroCookies
+    );
+    expect(buyLowRes.status).toBe(201);
+    const boughtLow = (await buyLowRes.json()) as { idBoleto: number };
+    const auditAfterLow = await db.select().from(schema.comprasGeoAuditoria);
+    expect(auditAfterLow.some((r) => r.boletoId === boughtLow.idBoleto)).toBe(false);
+
+    // 2. Compra con riesgo ALTO (DigitalOcean/US) sí escribe auditoría sin bloquear
     currentGeo = {
       country: 'US',
       region: 'New York',
@@ -326,12 +356,10 @@ describe('Ubicación de pasajero, clima, alertas y auditoría geo de compras', (
     expect(row?.senales).toContain('ASN_CENTRO_DATOS');
     expect(row?.senales).toContain('FUERA_DE_ECUADOR');
 
-    // Cooperativa B no ve compras de Cooperativa A
+    // Cooperativa y pasajero reciben 403
     const coopBRes = await req('/api/admin/compras-riesgo?limit=10', {}, coopBCookies);
-    expect(coopBRes.status).toBe(200);
-    expect(await coopBRes.json()).toEqual([]);
+    expect(coopBRes.status).toBe(403);
 
-    // Pasajero recibe 403
     const userBlocked = await req('/api/admin/compras-riesgo', {}, pasajeroCookies);
     expect(userBlocked.status).toBe(403);
   });
@@ -392,5 +420,27 @@ describe('Ubicación de pasajero, clima, alertas y auditoría geo de compras', (
 
     const badParam = await req('/api/clima?ciudadId=abc');
     expect(badParam.status).toBe(400);
+  });
+
+  test('POST /rutas/ciudades geocodifica automáticamente por catálogo local y Open-Meteo', async () => {
+    const lojaRes = await req(
+      '/api/rutas/ciudades',
+      { method: 'POST', body: JSON.stringify({ nombre: 'Loja' }) },
+      adminCookies
+    );
+    expect(lojaRes.status).toBe(201);
+    const loja = (await lojaRes.json()) as { latitud: number | null; longitud: number | null };
+    expect(loja.latitud).toBe(-3.9931);
+    expect(loja.longitud).toBe(-79.2042);
+
+    const remotaRes = await req(
+      '/api/rutas/ciudades',
+      { method: 'POST', body: JSON.stringify({ nombre: 'Parroquia Remota Test' }) },
+      adminCookies
+    );
+    expect(remotaRes.status).toBe(201);
+    const remota = (await remotaRes.json()) as { latitud: number | null; longitud: number | null };
+    expect(remota.latitud).toBe(-1.6636);
+    expect(remota.longitud).toBe(-78.6546);
   });
 });

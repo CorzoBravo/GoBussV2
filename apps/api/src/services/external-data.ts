@@ -176,3 +176,93 @@ export async function fetchClima(
   moduleCache.set(key, { expires: now + WEATHER_TTL_MS, value: dias });
   return dias;
 }
+
+const ECUADOR_CITIES_COORDS: Record<string, { latitud: number; longitud: number }> = {
+  quito: { latitud: -0.1807, longitud: -78.4678 },
+  guayaquil: { latitud: -2.171, longitud: -79.9224 },
+  cuenca: { latitud: -2.9006, longitud: -79.0045 },
+  ambato: { latitud: -1.2491, longitud: -78.6168 },
+  loja: { latitud: -3.9931, longitud: -79.2042 },
+  manta: { latitud: -0.9677, longitud: -80.7089 },
+  portoviejo: { latitud: -1.0546, longitud: -80.4545 },
+  machala: { latitud: -3.2581, longitud: -79.9554 },
+  'santo domingo': { latitud: -0.2531, longitud: -79.1754 },
+  riobamba: { latitud: -1.6636, longitud: -78.6546 },
+  ibarra: { latitud: 0.3517, longitud: -78.1223 },
+  esmeraldas: { latitud: 0.9592, longitud: -79.654 },
+  latacunga: { latitud: -0.9346, longitud: -78.6155 },
+  tulcan: { latitud: 0.8119, longitud: -77.7173 },
+  quevedo: { latitud: -1.0286, longitud: -79.4635 },
+  milagro: { latitud: -2.134, longitud: -79.5941 },
+  babahoyo: { latitud: -1.8022, longitud: -79.5344 },
+  guaranda: { latitud: -1.5926, longitud: -78.9995 },
+  azogues: { latitud: -2.7397, longitud: -78.8486 },
+  tena: { latitud: -0.9938, longitud: -77.8129 },
+  puyo: { latitud: -1.4837, longitud: -78.0026 },
+  macas: { latitud: -2.3087, longitud: -78.1114 },
+  'nueva loja': { latitud: 0.0847, longitud: -76.8828 },
+  'lago agrio': { latitud: 0.0847, longitud: -76.8828 },
+  'francisco de orellana': { latitud: -0.4665, longitud: -76.9872 },
+  coca: { latitud: -0.4665, longitud: -76.9872 },
+  zamora: { latitud: -4.0669, longitud: -78.9549 },
+  'santa elena': { latitud: -2.2262, longitud: -80.8587 },
+  salinas: { latitud: -2.2145, longitud: -80.9515 },
+  banos: { latitud: -1.3964, longitud: -78.4247 },
+  otavalo: { latitud: 0.2346, longitud: -78.2625 },
+  daule: { latitud: -1.862, longitud: -79.9777 },
+  duran: { latitud: -2.1737, longitud: -79.8371 },
+  cayambe: { latitud: 0.043, longitud: -78.1452 },
+  chone: { latitud: -0.6982, longitud: -80.0936 },
+  pasaje: { latitud: -3.3256, longitud: -79.807 },
+  huaquillas: { latitud: -3.4752, longitud: -80.2308 },
+  playas: { latitud: -2.632, longitud: -80.3881 },
+  montanita: { latitud: -1.8256, longitud: -80.7539 },
+};
+
+function normalizeCityName(nombre: string): string {
+  return nombre
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+}
+
+export async function geocodeCiudadEcuador(
+  fetchFn: FetchLike,
+  nombre: string
+): Promise<{ latitud: number; longitud: number } | null> {
+  const normalized = normalizeCityName(nombre);
+  if (!normalized) return null;
+
+  const fromDict = ECUADOR_CITIES_COORDS[normalized];
+  if (fromDict) {
+    return fromDict;
+  }
+
+  try {
+    const url =
+      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(nombre.trim())}` +
+      `&count=5&language=es&format=json&countryCode=EC`;
+    const res = await fetchFn(url, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return null;
+
+    const payload = (await res.json()) as {
+      results?: Array<{ latitude?: unknown; longitude?: unknown }>;
+    };
+    const first = payload?.results?.[0];
+    if (!first) return null;
+    const lat = Number(first.latitude);
+    const lng = Number(first.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+
+    return {
+      latitud: Math.round(lat * 10_000) / 10_000,
+      longitud: Math.round(lng * 10_000) / 10_000,
+    };
+  } catch {
+    return null;
+  }
+}

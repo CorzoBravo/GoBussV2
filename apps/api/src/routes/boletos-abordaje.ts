@@ -327,25 +327,27 @@ export function buildBoletosAbordajeRoutes(deps: AppDeps): Hono<AppEnv> {
         gpsLat,
         gpsLng,
       });
-      await deps.db.insert(schema.comprasGeoAuditoria).values({
-        boletoId: boleto.id,
-        usuarioId: u.id,
-        pais: geo.country,
-        region: geo.region,
-        ciudad: geo.city,
-        asn: geo.asn,
-        proveedorRed: geo.asOrganization,
-        zonaHorariaIp: geo.timezone,
-        zonaHorariaCliente: ctx?.zonaHoraria ?? null,
-        ipLatitud: geo.latitude,
-        ipLongitud: geo.longitude,
-        gpsLatitud: gpsLat,
-        gpsLongitud: gpsLng,
-        distanciaGpsIpKm: risk.distanciaGpsIpKm,
-        riesgoPuntaje: risk.puntaje,
-        riesgoNivel: risk.nivel,
-        senalesJson: JSON.stringify(risk.senales),
-      });
+      if (risk.nivel === 'MEDIO' || risk.nivel === 'ALTO') {
+        await deps.db.insert(schema.comprasGeoAuditoria).values({
+          boletoId: boleto.id,
+          usuarioId: u.id,
+          pais: geo.country,
+          region: geo.region,
+          ciudad: geo.city,
+          asn: geo.asn,
+          proveedorRed: geo.asOrganization,
+          zonaHorariaIp: geo.timezone,
+          zonaHorariaCliente: ctx?.zonaHoraria ?? null,
+          ipLatitud: geo.latitude,
+          ipLongitud: geo.longitude,
+          gpsLatitud: gpsLat,
+          gpsLongitud: gpsLng,
+          distanciaGpsIpKm: risk.distanciaGpsIpKm,
+          riesgoPuntaje: risk.puntaje,
+          riesgoNivel: risk.nivel,
+          senalesJson: JSON.stringify(risk.senales),
+        });
+      }
     } catch (auditErr) {
       console.error(
         JSON.stringify({

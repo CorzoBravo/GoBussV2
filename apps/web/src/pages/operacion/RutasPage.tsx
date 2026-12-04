@@ -13,6 +13,8 @@ export const RutasPage = () => {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [newCity, setNewCity] = useState('');
+  const [newCityLat, setNewCityLat] = useState('');
+  const [newCityLng, setNewCityLng] = useState('');
   const [genForm, setGenForm] = useState({ origenId: '', destinoId: '' });
   const [finForm, setFinForm] = useState({ rutaGeneralId: '', precio: '15' });
 
@@ -54,10 +56,30 @@ export const RutasPage = () => {
   const addCiudad = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      await apiFetch('/rutas/ciudades', { method: 'POST', body: JSON.stringify({ nombre: newCity }) });
+      const payload: { nombre: string; latitud?: number; longitud?: number } = { nombre: newCity };
+      const latTrim = newCityLat.trim();
+      const lngTrim = newCityLng.trim();
+      if (latTrim !== '' && lngTrim !== '') {
+        const latNum = Number(latTrim);
+        const lngNum = Number(lngTrim);
+        if (Number.isFinite(latNum) && Number.isFinite(lngNum)) {
+          payload.latitud = latNum;
+          payload.longitud = lngNum;
+        }
+      }
+      const created = await apiFetch<{ latitud?: number | null; longitud?: number | null }>(
+        '/rutas/ciudades',
+        { method: 'POST', body: JSON.stringify(payload) }
+      );
       setNewCity('');
+      setNewCityLat('');
+      setNewCityLng('');
       await loadBase();
-      toast.success('Ciudad agregada');
+      if (created?.latitud != null && created?.longitud != null) {
+        toast.success('Ciudad agregada con ubicación automática');
+      } else {
+        toast.success('Ciudad agregada (sin coordenadas; puedes ingresarlas manualmente)');
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Error al crear ciudad');
     }
@@ -124,26 +146,70 @@ export const RutasPage = () => {
           <form
             onSubmit={addCiudad}
             aria-labelledby="ciudad-form-title"
-            className="gb-panel p-5 flex flex-col sm:flex-row gap-3 sm:items-end"
+            className="gb-panel p-5 space-y-3"
           >
-            <div className="flex-1">
-              <label id="ciudad-form-title" htmlFor="ruta-nueva-ciudad" className="gb-label">
-                Nueva ciudad
-              </label>
-              <input
-                id="ruta-nueva-ciudad"
-                name="nombre"
-                type="text"
-                required
-                placeholder="Ej. Loja"
-                value={newCity}
-                onChange={(e) => setNewCity(e.target.value)}
-                className="gb-input"
-              />
+            <div className="flex flex-col sm:flex-row gap-3 sm:items-end">
+              <div className="flex-1">
+                <label id="ciudad-form-title" htmlFor="ruta-nueva-ciudad" className="gb-label">
+                  Nueva ciudad
+                </label>
+                <input
+                  id="ruta-nueva-ciudad"
+                  name="nombre"
+                  type="text"
+                  required
+                  placeholder="Ej. Loja"
+                  value={newCity}
+                  onChange={(e) => setNewCity(e.target.value)}
+                  className="gb-input"
+                />
+              </div>
+              <button type="submit" className="gb-btn-secondary shrink-0">
+                Crear ciudad
+              </button>
             </div>
-            <button type="submit" className="gb-btn-secondary shrink-0">
-              Crear ciudad
-            </button>
+            <details className="text-xs text-surface-600">
+              <summary className="cursor-pointer font-medium text-surface-700 hover:text-surface-900">
+                Coordenadas manuales (opcional)
+              </summary>
+              <div className="mt-2 space-y-2">
+                <p>Si lo dejas vacío, el sistema detecta las coordenadas en Ecuador automáticamente.</p>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label htmlFor="ruta-ciudad-lat" className="gb-label">
+                      Latitud
+                    </label>
+                    <input
+                      id="ruta-ciudad-lat"
+                      type="number"
+                      step="any"
+                      min="-90"
+                      max="90"
+                      placeholder="-3.9931"
+                      value={newCityLat}
+                      onChange={(e) => setNewCityLat(e.target.value)}
+                      className="gb-input tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="ruta-ciudad-lng" className="gb-label">
+                      Longitud
+                    </label>
+                    <input
+                      id="ruta-ciudad-lng"
+                      type="number"
+                      step="any"
+                      min="-180"
+                      max="180"
+                      placeholder="-79.2042"
+                      value={newCityLng}
+                      onChange={(e) => setNewCityLng(e.target.value)}
+                      className="gb-input tabular-nums"
+                    />
+                  </div>
+                </div>
+              </div>
+            </details>
           </form>
 
           <form

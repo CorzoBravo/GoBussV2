@@ -17,6 +17,7 @@ import {
   type AppDeps,
   type AppEnv,
 } from '../middleware/auth-guard';
+import { geocodeCiudadEcuador } from '../services/external-data';
 import { getNowInEcuador } from '../utils/datetime';
 
 const ROUTE_DURATIONS_MIN: Record<string, number> = {
@@ -87,12 +88,22 @@ export function buildRutasHorariosRoutes(deps: AppDeps): Hono<AppEnv> {
     const rows = extractRows<{ id: number }>(existing);
     if (rows.length > 0) return c.json({ message: 'La ciudad ya existe' }, 409);
 
+    let latitud = parsed.data.latitud ?? null;
+    let longitud = parsed.data.longitud ?? null;
+    if (latitud === null || longitud === null) {
+      const resolved = await geocodeCiudadEcuador(deps.fetchExternal ?? fetch, parsed.data.nombre);
+      if (resolved) {
+        latitud = resolved.latitud;
+        longitud = resolved.longitud;
+      }
+    }
+
     const [created] = await deps.db
       .insert(schema.ciudades)
       .values({
         nombre: parsed.data.nombre,
-        latitud: parsed.data.latitud ?? null,
-        longitud: parsed.data.longitud ?? null,
+        latitud,
+        longitud,
       })
       .returning();
     await deps.edgeCache?.invalidatePaths(['/api/rutas/ciudades', '/api/rutas/generales']);
