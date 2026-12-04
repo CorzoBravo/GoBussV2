@@ -1,4 +1,5 @@
-import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom';
+import { useEffect } from 'react';
+import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import { AuthProvider, useAuth } from './context/AuthProvider';
 import { MainLayout } from './layouts/MainLayout';
@@ -18,9 +19,40 @@ import { HorariosPage } from './pages/operacion/HorariosPage';
 import { ReportesPage } from './pages/operacion/ReportesPage';
 import type { Role } from '@gobuss/shared';
 
+const ROUTE_TITLES: Record<string, string> = {
+  '/': 'GoBuss · Boletos de Bus Interprovincial en Ecuador',
+  '/login': 'Iniciar sesión | GoBuss',
+  '/register': 'Registro de pasajero | GoBuss',
+  '/dashboard': 'Panel de control | GoBuss',
+  '/dashboard/cooperativas': 'Cooperativas | GoBuss',
+  '/dashboard/boletos': 'Comprar boletos | GoBuss',
+  '/dashboard/mis-boletos': 'Mis boletos | GoBuss',
+  '/dashboard/conductor': 'Escáner de abordaje | GoBuss',
+  '/dashboard/rutas': 'Rutas y tarifas | GoBuss',
+  '/dashboard/horarios': 'Horarios de salida | GoBuss',
+  '/dashboard/unidades': 'Unidades | GoBuss',
+  '/dashboard/conductores': 'Conductores | GoBuss',
+  '/dashboard/ayudantes': 'Ayudantes | GoBuss',
+  '/dashboard/reportes': 'Reportes operativos | GoBuss',
+};
+
+function RouteTitleSync() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    document.title = ROUTE_TITLES[pathname] ?? 'GoBuss · Boletería Digital Interprovincial';
+  }, [pathname]);
+  return null;
+}
+
 function ProtectedRoute() {
   const { user, loading } = useAuth();
-  if (loading) return <div className="min-h-screen flex items-center justify-center text-surface-500">Cargando sesión...</div>;
+  if (loading) {
+    return (
+      <div role="status" aria-live="polite" className="min-h-screen flex items-center justify-center text-surface-700 text-sm font-medium">
+        Cargando sesión...
+      </div>
+    );
+  }
   if (!user) return <Navigate to="/login" replace />;
   return <Outlet />;
 }
@@ -36,6 +68,7 @@ export function App() {
     <AuthProvider>
       <Toaster position="top-right" richColors />
       <BrowserRouter>
+        <RouteTitleSync />
         <Routes>
           <Route path="/" element={<Landing />} />
           <Route path="/login" element={<Login />} />

@@ -1,20 +1,35 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Download } from 'lucide-react';
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { toast } from 'sonner';
 import { apiFetch } from '../../services/api';
 import { useCoopRucSelector } from './UnidadesPage';
+import { EmptyState, ErrorBanner, PageHeader, TableSkeleton } from '../../components/PageState';
+import { formatCurrencyEC } from '../../utils/format';
 
 export const ReportesPage = () => {
   const { ruc, setRuc, coops, isAdmin } = useCoopRucSelector();
   const [ventasRuta, setVentasRuta] = useState<Array<{ ruta: string; boletos: number; ingresos: number }>>([]);
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    if (!ruc) return;
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const res = await apiFetch<typeof ventasRuta>(`/cooperativas/${ruc}/reportes/ventas-ruta`);
+      setVentasRuta(res);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'No pudimos cargar el reporte de ventas.');
+    } finally {
+      setLoading(false);
+    }
+  }, [ruc]);
 
   useEffect(() => {
-    if (!ruc) return;
-    apiFetch<typeof ventasRuta>(`/cooperativas/${ruc}/reportes/ventas-ruta`)
-      .then(setVentasRuta)
-      .catch(() => {});
-  }, [ruc]);
+    void load();
+  }, [load]);
 
   const descargarPdf = async () => {
     try {
@@ -28,39 +43,109 @@ export const ReportesPage = () => {
       a.remove();
       URL.revokeObjectURL(url);
     } catch {
-      toast.error('Error al generar reporte PDF con Typst');
+      toast.error('No se pudo generar el reporte en PDF');
     }
   };
 
   return (
     <div className="space-y-6">
-      <div className="bg-white p-6 rounded-2xl border border-surface-200 flex flex-wrap justify-between items-center gap-4">
-        <div>
-          <h1 className="text-2xl font-bold">Reportes Operativos</h1>
-          <p className="text-sm text-surface-500">Exportación vectorial PDF con Typst</p>
-        </div>
-        <div className="flex gap-3">
-          {isAdmin && (
-            <select value={ruc} onChange={(e) => setRuc(e.target.value)} className="rounded-xl border px-3 py-2 text-sm">
-              {coops.map((c) => <option key={c.ruc} value={c.ruc}>{c.nombre}</option>)}
-            </select>
-          )}
-          <button onClick={descargarPdf} disabled={!ruc} className="px-4 py-2 rounded-xl bg-brand-600 text-white text-sm font-bold flex items-center gap-2">
-            <Download className="w-4 h-4" /> Exportar PDF (Typst)
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        title="Reportes operativos"
+        subtitle="Resumen de boletos vendidos e ingresos netos por ruta."
+        actions={
+          <>
+            {isAdmin && (
+              <div className="min-w-[220px]">
+                <label htmlFor="reportes-coop" className="gb-label">
+                  Cooperativa
+                </label>
+                <select
+                  id="reportes-coop"
+                  value={ruc}
+                  onChange={(e) => setRuc(e.target.value)}
+                  className="gb-input"
+                >
+                  {coops.map((c) => (
+                    <option key={c.ruc} value={c.ruc}>
+                      {c.nombre}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={descargarPdf}
+              disabled={!ruc}
+              className="gb-btn-primary"
+            >
+              <Download className="w-4 h-4" aria-hidden="true" />
+              Exportar reporte PDF
+            </button>
+          </>
+        }
+      />
 
-      <div className="bg-white p-6 rounded-2xl border border-surface-200 h-80">
-        <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={ventasRuta}>
-            <XAxis dataKey="ruta" />
-            <YAxis />
-            <Tooltip />
-            <Bar dataKey="ingresos" fill="#0284c7" radius={[8, 8, 0, 0]} />
-          </BarChart>
-        </ResponsiveContainer>
-      </div>
+      {errorMsg && <ErrorBanner message={errorMsg} onRetry={load} />}
+
+      {loading ? (
+        <TableSkeleton label="Cargando reporte de ventas..." />
+      ) : !errorMsg && ventasRuta.length === 0 ? (
+        <EmptyState
+          title="Aún no hay ventas registradas por ruta"
+          description="Cuando existan boletos emitidos para esta cooperativa verás el gráfico y el detalle por corredor."
+        />
+      ) : (
+        <div className="space-y-6">
+          <figure className="gb-panel p-6 space-y-4">
+            <figcaption>
+              <h2 className="font-bold text-surface-900">Ingresos por ruta</h2>
+              <p className="text-xs text-surface-600">
+                Total recaudado por corredor interprovincial (boletos vigentes).
+              </p>
+            </figcaption>
+            <div className="h-72 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={ventasRuta} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e7e5e4" />
+                  <XAxis dataKey="ruta" tick={{ fontSize: 12, fill: '#44403c' }} />
+                  <YAxis tick={{ fontSize: 12, fill: '#44403c' }} tickFormatter={(v) => `$${v}`} width={56} />
+                  <Tooltip formatter={(value: number) => [formatCurrencyEC(Number(value)), 'Ingresos']} />
+                  <Bar dataKey="ingresos" fill="#0284c7" radius={[6, 6, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </figure>
+
+          <div className="gb-panel overflow-x-auto">
+            <table className="w-full text-sm text-left border-collapse">
+              <caption className="sr-only">Detalle de ventas e ingresos por ruta</caption>
+              <thead className="bg-surface-50 border-b border-surface-200 text-xs font-semibold text-surface-600">
+                <tr>
+                  <th scope="col" className="p-4">
+                    Ruta
+                  </th>
+                  <th scope="col" className="p-4 text-right">
+                    Boletos vendidos
+                  </th>
+                  <th scope="col" className="p-4 text-right">
+                    Ingresos netos
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-surface-100 tabular-nums">
+                {ventasRuta.map((item) => (
+                  <tr key={item.ruta}>
+                    <td className="p-4 font-semibold text-surface-900">{item.ruta}</td>
+                    <td className="p-4 text-right">{item.boletos}</td>
+                    <td className="p-4 font-bold text-brand-700 text-right">{formatCurrencyEC(item.ingresos)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

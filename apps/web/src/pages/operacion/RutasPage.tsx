@@ -1,38 +1,65 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { apiFetch } from '../../services/api';
 import { useCoopRucSelector } from './UnidadesPage';
+import { EmptyState, ErrorBanner, PageHeader, TableSkeleton } from '../../components/PageState';
+import { formatCurrencyEC } from '../../utils/format';
 
 export const RutasPage = () => {
   const { ruc, setRuc, coops, isAdmin } = useCoopRucSelector();
   const [ciudades, setCiudades] = useState<Array<{ id: number; nombre: string }>>([]);
   const [generales, setGenerales] = useState<Array<{ id: number; origen: { nombre: string }; destino: { nombre: string } }>>([]);
   const [finales, setFinales] = useState<Array<{ id: number; precio: number; rutaGeneral: { origen: { nombre: string }; destino: { nombre: string } } }>>([]);
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [newCity, setNewCity] = useState('');
   const [genForm, setGenForm] = useState({ origenId: '', destinoId: '' });
   const [finForm, setFinForm] = useState({ rutaGeneralId: '', precio: '15' });
 
-  const loadBase = () => {
-    apiFetch<typeof ciudades>('/rutas/ciudades').then(setCiudades).catch(() => {});
-    apiFetch<typeof generales>('/rutas/generales').then(setGenerales).catch(() => {});
-  };
-  const loadCoop = () => {
-    if (!ruc) return;
-    apiFetch<typeof finales>(`/rutas/cooperativas/${ruc}`).then(setFinales).catch(() => {});
-  };
+  const loadBase = useCallback(async () => {
+    try {
+      const [c, g] = await Promise.all([
+        apiFetch<typeof ciudades>('/rutas/ciudades'),
+        apiFetch<typeof generales>('/rutas/generales'),
+      ]);
+      setCiudades(c);
+      setGenerales(g);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'No pudimos cargar las ciudades y rutas generales.');
+    }
+  }, []);
 
-  useEffect(() => { loadBase(); }, []);
-  useEffect(() => { loadCoop(); }, [ruc]);
+  const loadCoop = useCallback(async () => {
+    if (!ruc) return;
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const res = await apiFetch<typeof finales>(`/rutas/cooperativas/${ruc}`);
+      setFinales(res);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'No pudimos cargar las tarifas de la cooperativa.');
+    } finally {
+      setLoading(false);
+    }
+  }, [ruc]);
+
+  useEffect(() => {
+    void loadBase();
+  }, [loadBase]);
+
+  useEffect(() => {
+    void loadCoop();
+  }, [loadCoop]);
 
   const addCiudad = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       await apiFetch('/rutas/ciudades', { method: 'POST', body: JSON.stringify({ nombre: newCity }) });
       setNewCity('');
-      loadBase();
+      await loadBase();
       toast.success('Ciudad agregada');
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Error');
+      toast.error(err instanceof Error ? err.message : 'Error al crear ciudad');
     }
   };
 
@@ -43,10 +70,10 @@ export const RutasPage = () => {
         method: 'POST',
         body: JSON.stringify({ origenId: Number(genForm.origenId), destinoId: Number(genForm.destinoId) }),
       });
-      loadBase();
+      await loadBase();
       toast.success('Ruta general creada');
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Error');
+      toast.error(err instanceof Error ? err.message : 'Error al crear ruta general');
     }
   };
 
@@ -57,71 +84,216 @@ export const RutasPage = () => {
         method: 'POST',
         body: JSON.stringify({ rutaGeneralId: Number(finForm.rutaGeneralId), precio: Number(finForm.precio) }),
       });
-      loadCoop();
+      await loadCoop();
       toast.success('Tarifa asignada a la cooperativa');
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Error');
+      toast.error(err instanceof Error ? err.message : 'Error al asignar tarifa');
     }
   };
 
   return (
     <div className="space-y-6">
-      <div className="bg-white p-6 rounded-2xl border border-surface-200 flex justify-between items-center">
-        <h1 className="text-2xl font-bold">Rutas y Tarifas</h1>
-        {isAdmin && (
-          <select value={ruc} onChange={(e) => setRuc(e.target.value)} className="rounded-xl border px-3 py-2 text-sm">
-            {coops.map((c) => <option key={c.ruc} value={c.ruc}>{c.nombre}</option>)}
-          </select>
-        )}
-      </div>
+      <PageHeader
+        title="Rutas y tarifas"
+        subtitle="Define corredores interprovinciales y tarifas vigentes por cooperativa."
+        actions={
+          isAdmin && (
+            <div className="min-w-[220px]">
+              <label htmlFor="rutas-coop" className="gb-label">
+                Cooperativa
+              </label>
+              <select
+                id="rutas-coop"
+                value={ruc}
+                onChange={(e) => setRuc(e.target.value)}
+                className="gb-input"
+              >
+                {coops.map((c) => (
+                  <option key={c.ruc} value={c.ruc}>
+                    {c.nombre}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )
+        }
+      />
 
       {isAdmin && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <form onSubmit={addCiudad} className="bg-white p-5 rounded-2xl border border-surface-200 flex gap-2">
-            <input required placeholder="Nueva ciudad" value={newCity} onChange={(e) => setNewCity(e.target.value)} className="flex-1 rounded-xl border px-3 py-2 text-sm" />
-            <button type="submit" className="px-4 py-2 rounded-xl bg-surface-900 text-white text-sm font-bold">Crear Ciudad</button>
+          <form
+            onSubmit={addCiudad}
+            aria-labelledby="ciudad-form-title"
+            className="gb-panel p-5 flex flex-col sm:flex-row gap-3 sm:items-end"
+          >
+            <div className="flex-1">
+              <label id="ciudad-form-title" htmlFor="ruta-nueva-ciudad" className="gb-label">
+                Nueva ciudad
+              </label>
+              <input
+                id="ruta-nueva-ciudad"
+                name="nombre"
+                type="text"
+                required
+                placeholder="Ej. Loja"
+                value={newCity}
+                onChange={(e) => setNewCity(e.target.value)}
+                className="gb-input"
+              />
+            </div>
+            <button type="submit" className="gb-btn-secondary shrink-0">
+              Crear ciudad
+            </button>
           </form>
-          <form onSubmit={addGeneral} className="bg-white p-5 rounded-2xl border border-surface-200 flex gap-2">
-            <select required value={genForm.origenId} onChange={(e) => setGenForm({ ...genForm, origenId: e.target.value })} className="flex-1 rounded-xl border px-2 py-2 text-sm">
-              <option value="">Origen</option>
-              {ciudades.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
-            </select>
-            <select required value={genForm.destinoId} onChange={(e) => setGenForm({ ...genForm, destinoId: e.target.value })} className="flex-1 rounded-xl border px-2 py-2 text-sm">
-              <option value="">Destino</option>
-              {ciudades.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
-            </select>
-            <button type="submit" className="px-4 py-2 rounded-xl bg-brand-600 text-white text-sm font-bold">Crear Ruta</button>
+
+          <form
+            onSubmit={addGeneral}
+            aria-labelledby="ruta-general-form-title"
+            className="gb-panel p-5 grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-3 items-end"
+          >
+            <h2 id="ruta-general-form-title" className="sr-only">
+              Crear ruta general
+            </h2>
+            <div>
+              <label htmlFor="ruta-gen-origen" className="gb-label">
+                Origen
+              </label>
+              <select
+                id="ruta-gen-origen"
+                name="origenId"
+                required
+                value={genForm.origenId}
+                onChange={(e) => setGenForm({ ...genForm, origenId: e.target.value })}
+                className="gb-input"
+              >
+                <option value="">Seleccionar...</option>
+                {ciudades.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.nombre}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="ruta-gen-destino" className="gb-label">
+                Destino
+              </label>
+              <select
+                id="ruta-gen-destino"
+                name="destinoId"
+                required
+                value={genForm.destinoId}
+                onChange={(e) => setGenForm({ ...genForm, destinoId: e.target.value })}
+                className="gb-input"
+              >
+                <option value="">Seleccionar...</option>
+                {ciudades.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.nombre}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button type="submit" className="gb-btn-primary">
+              Crear ruta
+            </button>
           </form>
         </div>
       )}
 
       {ruc && (
-        <form onSubmit={addFinal} className="bg-white p-5 rounded-2xl border border-surface-200 grid grid-cols-1 md:grid-cols-3 gap-3">
-          <select required value={finForm.rutaGeneralId} onChange={(e) => setFinForm({ ...finForm, rutaGeneralId: e.target.value })} className="rounded-xl border px-3 py-2 text-sm">
-            <option value="">Seleccionar ruta general</option>
-            {generales.map((g) => <option key={g.id} value={g.id}>{g.origen.nombre} → {g.destino.nombre}</option>)}
-          </select>
-          <input required type="number" step="0.5" placeholder="Tarifa USD" value={finForm.precio} onChange={(e) => setFinForm({ ...finForm, precio: e.target.value })} className="rounded-xl border px-3 py-2 text-sm" />
-          <button type="submit" className="rounded-xl bg-brand-600 text-white font-bold text-sm">Asignar Tarifa</button>
+        <form
+          onSubmit={addFinal}
+          aria-labelledby="tarifa-form-title"
+          className="gb-panel p-5 grid grid-cols-1 md:grid-cols-3 gap-3 items-end"
+        >
+          <h2 id="tarifa-form-title" className="sr-only">
+            Asignar tarifa por ruta
+          </h2>
+          <div>
+            <label htmlFor="ruta-final-select" className="gb-label">
+              Ruta general
+            </label>
+            <select
+              id="ruta-final-select"
+              name="rutaGeneralId"
+              required
+              value={finForm.rutaGeneralId}
+              onChange={(e) => setFinForm({ ...finForm, rutaGeneralId: e.target.value })}
+              className="gb-input"
+            >
+              <option value="">Seleccionar ruta general...</option>
+              {generales.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.origen.nombre} → {g.destino.nombre}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="ruta-final-precio" className="gb-label">
+              Tarifa (USD)
+            </label>
+            <input
+              id="ruta-final-precio"
+              name="precio"
+              required
+              type="number"
+              min="0.5"
+              step="0.5"
+              value={finForm.precio}
+              onChange={(e) => setFinForm({ ...finForm, precio: e.target.value })}
+              className="gb-input tabular-nums"
+            />
+          </div>
+          <button type="submit" className="gb-btn-primary">
+            Asignar tarifa
+          </button>
         </form>
       )}
 
-      <div className="bg-white rounded-2xl border border-surface-200 overflow-hidden">
-        <table className="w-full text-sm text-left">
-          <thead className="bg-surface-50 text-xs uppercase text-surface-500">
-            <tr><th className="p-4">ID</th><th className="p-4">Ruta</th><th className="p-4">Tarifa</th></tr>
-          </thead>
-          <tbody className="divide-y divide-surface-100">
-            {finales.map((r) => (
-              <tr key={r.id}>
-                <td className="p-4 font-mono">#{r.id}</td>
-                <td className="p-4 font-semibold">{r.rutaGeneral.origen.nombre} → {r.rutaGeneral.destino.nombre}</td>
-                <td className="p-4 font-bold text-brand-700">${r.precio.toFixed(2)}</td>
+      {errorMsg && <ErrorBanner message={errorMsg} onRetry={loadCoop} />}
+
+      {loading ? (
+        <TableSkeleton label="Cargando rutas y tarifas..." />
+      ) : !errorMsg && finales.length === 0 ? (
+        <EmptyState
+          title="No hay tarifas asignadas para esta cooperativa"
+          description="Selecciona una ruta general y define una tarifa en dólares."
+        />
+      ) : (
+        <div className="gb-panel overflow-x-auto">
+          <table className="w-full text-sm text-left border-collapse">
+            <caption className="sr-only">Rutas y tarifas configuradas</caption>
+            <thead className="bg-surface-50 border-b border-surface-200 text-xs font-semibold text-surface-600">
+              <tr>
+                <th scope="col" className="p-4">
+                  ID
+                </th>
+                <th scope="col" className="p-4">
+                  Ruta
+                </th>
+                <th scope="col" className="p-4 text-right">
+                  Tarifa
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody className="divide-y divide-surface-100 tabular-nums">
+              {finales.map((r) => (
+                <tr key={r.id}>
+                  <td className="p-4 font-mono whitespace-nowrap">#{r.id}</td>
+                  <td className="p-4 font-semibold text-surface-900">
+                    {r.rutaGeneral.origen.nombre} → {r.rutaGeneral.destino.nombre}
+                  </td>
+                  <td className="p-4 font-bold text-brand-700 text-right whitespace-nowrap">
+                    {formatCurrencyEC(r.precio)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 };

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   BarChart3,
@@ -26,9 +26,9 @@ export const MainLayout = () => {
   const [navFilter, setNavFilter] = useState('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const navItems = useMemo(() => {
+  const allNavItems = useMemo(() => {
     if (!user) return [];
-    const all = [
+    return [
       { to: '/dashboard', label: 'Inicio', icon: LayoutDashboard, roles: ['ADMIN', 'COOPERATIVA', 'CONDUCTOR', 'USUARIO'] },
       { to: '/dashboard/cooperativas', label: 'Cooperativas', icon: Building2, roles: ['ADMIN'] },
       { to: '/dashboard/boletos', label: 'Comprar boletos', icon: Ticket, roles: ['USUARIO'] },
@@ -41,10 +41,23 @@ export const MainLayout = () => {
       { to: '/dashboard/ayudantes', label: 'Ayudantes', icon: Users, roles: ['ADMIN', 'COOPERATIVA'] },
       { to: '/dashboard/reportes', label: 'Reportes', icon: BarChart3, roles: ['ADMIN', 'COOPERATIVA'] },
     ].filter((item) => item.roles.includes(user.role));
+  }, [user]);
 
+  const showNavFilter = allNavItems.length > 5;
+
+  const navItems = useMemo(() => {
     const q = navFilter.trim().toLowerCase();
-    return q ? all.filter((item) => item.label.toLowerCase().includes(q)) : all;
-  }, [user, navFilter]);
+    return q ? allNavItems.filter((item) => item.label.toLowerCase().includes(q)) : allNavItems;
+  }, [allNavItems, navFilter]);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileMenuOpen]);
 
   if (!user) return null;
 
@@ -73,10 +86,10 @@ export const MainLayout = () => {
             to={item.to}
             onClick={onNavigate}
             aria-current={active ? 'page' : undefined}
-            className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-semibold transition border-l-4 ${
+            className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors border-l-4 ${
               active
-                ? 'bg-brand-600 text-white border-brand-900 shadow-sm'
-                : 'border-transparent text-surface-700 hover:bg-surface-100'
+                ? 'bg-brand-50 text-brand-900 border-brand-600 font-semibold'
+                : 'border-transparent text-surface-700 font-medium hover:bg-surface-100 hover:text-surface-900'
             }`}
           >
             <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -92,55 +105,59 @@ export const MainLayout = () => {
 
   return (
     <div className="min-h-screen flex bg-surface-50 text-surface-900">
+      <a
+        href="#panel-contenido"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-brand-700 focus:text-white focus:font-semibold"
+      >
+        Saltar al contenido principal
+      </a>
+
       <aside className="w-64 shrink-0 bg-white border-r border-surface-200 hidden md:flex flex-col justify-between p-4">
         <div className="space-y-5">
-          <div className="space-y-2 px-1">
-            <Link to="/" className="flex items-center gap-2.5 font-black text-xl text-brand-700">
-              <div className="w-9 h-9 rounded-xl bg-brand-600 text-white flex items-center justify-center shrink-0">
-                <Bus className="w-5 h-5" aria-hidden="true" />
+          <div className="space-y-1 px-1">
+            <Link to="/" className="inline-flex items-center gap-2.5 font-extrabold text-xl text-brand-700">
+              <div className="w-8 h-8 rounded-lg bg-brand-600 text-white flex items-center justify-center shrink-0">
+                <Bus className="w-4 h-4" aria-hidden="true" />
               </div>
               <span>GoBuss</span>
             </Link>
-            <div className="rounded-xl bg-surface-100 border border-surface-200 px-2.5 py-1.5">
-              <div className="text-[11px] font-bold uppercase tracking-wide text-brand-700 truncate">
-                {contextTitle}
-              </div>
-              <div className="text-[11px] text-surface-600">Entorno de demostración</div>
-            </div>
+            <p className="text-xs font-medium text-surface-600 truncate">{contextTitle}</p>
           </div>
 
-          <div className="relative">
-            <label htmlFor="sidebar-search" className="sr-only">
-              Buscar módulo en el panel
-            </label>
-            <Search
-              className="w-3.5 h-3.5 text-surface-600 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-              aria-hidden="true"
-            />
-            <input
-              id="sidebar-search"
-              type="search"
-              value={navFilter}
-              onChange={(e) => setNavFilter(e.target.value)}
-              placeholder="Buscar módulo..."
-              className="w-full pl-8 pr-3 py-2 rounded-xl border border-surface-300 bg-surface-50 text-xs font-medium text-surface-900 placeholder:text-surface-600 focus:outline-none focus:ring-2 focus:ring-brand-600 focus:bg-white"
-            />
-          </div>
+          {showNavFilter && (
+            <div className="relative">
+              <label htmlFor="sidebar-search" className="sr-only">
+                Buscar módulo en el panel
+              </label>
+              <Search
+                className="w-3.5 h-3.5 text-surface-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                id="sidebar-search"
+                type="search"
+                value={navFilter}
+                onChange={(e) => setNavFilter(e.target.value)}
+                placeholder="Buscar módulo..."
+                className="gb-input pl-8 min-h-[38px] text-xs"
+              />
+            </div>
+          )}
 
           {renderNavLinks()}
         </div>
 
         <div className="border-t border-surface-200 pt-4 space-y-3">
           <div className="px-2">
-            <div className="text-xs font-bold text-surface-900 truncate">{user.name}</div>
-            <div className="text-xs font-semibold text-brand-700">
+            <div className="text-xs font-semibold text-surface-900 truncate">{user.name}</div>
+            <div className="text-xs text-surface-600 truncate">
               {user.role} · {user.username}
             </div>
           </div>
           <button
             type="button"
             onClick={handleLogout}
-            className="w-full flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-semibold text-danger-700 hover:bg-danger-50 transition"
+            className="w-full flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm font-semibold text-danger-700 hover:bg-danger-50 transition-colors"
           >
             <LogOut className="w-4 h-4" aria-hidden="true" /> Cerrar sesión
           </button>
@@ -162,7 +179,8 @@ export const MainLayout = () => {
             onClick={() => setMobileMenuOpen((v) => !v)}
             aria-label={mobileMenuOpen ? 'Cerrar menú' : 'Abrir menú'}
             aria-expanded={mobileMenuOpen}
-            className="inline-flex items-center gap-2 font-black text-brand-700 min-h-[40px]"
+            aria-controls="mobile-panel-nav"
+            className="inline-flex items-center gap-2 font-bold text-brand-700 min-h-[40px]"
           >
             {mobileMenuOpen ? <X className="w-5 h-5" aria-hidden="true" /> : <Menu className="w-5 h-5" aria-hidden="true" />}
             <span>GoBuss · {user.role}</span>
@@ -170,19 +188,19 @@ export const MainLayout = () => {
           <button
             type="button"
             onClick={handleLogout}
-            className="text-xs font-bold text-danger-700 py-2 px-2.5 rounded-lg hover:bg-danger-50"
+            className="text-xs font-semibold text-danger-700 py-2 px-2.5 rounded-lg hover:bg-danger-50 transition-colors"
           >
             Cerrar sesión
           </button>
         </header>
 
         {mobileMenuOpen && (
-          <div className="md:hidden bg-white border-b border-surface-200 p-3">
+          <div id="mobile-panel-nav" className="md:hidden bg-white border-b border-surface-200 p-3">
             {renderNavLinks(() => setMobileMenuOpen(false))}
           </div>
         )}
 
-        <main className="p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto min-w-0">
+        <main id="panel-contenido" tabIndex={-1} className="p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto min-w-0">
           <Outlet />
         </main>
       </div>

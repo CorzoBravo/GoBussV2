@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BrowserQRCodeReader } from '@zxing/browser';
 import {
   Camera,
@@ -8,6 +8,7 @@ import {
   RefreshCw,
   ScanLine,
   Users,
+  Wifi,
   XCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -18,6 +19,8 @@ import {
   verifyTicketOffline,
   type OfflineManifest,
 } from '../../services/offline-db';
+import { EmptyState, ErrorBanner, PageHeader } from '../../components/PageState';
+import { formatTripDateShort } from '../../utils/format';
 
 interface HorarioConductor {
   idHorario: number;
@@ -43,6 +46,8 @@ interface ScanFeedback {
 
 export const ConductorDashboard = () => {
   const [horarios, setHorarios] = useState<HorarioConductor[]>([]);
+  const [loadingHorarios, setLoadingHorarios] = useState(true);
+  const [horariosError, setHorariosError] = useState<string | null>(null);
   const [selectedHorario, setSelectedHorario] = useState<number | null>(null);
   const [manifest, setManifest] = useState<OfflineManifest | null>(null);
   const [online, setOnline] = useState<boolean>(navigator.onLine);
@@ -54,26 +59,37 @@ export const ConductorDashboard = () => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const controlsRef = useRef<{ stop: () => void } | null>(null);
 
-  const refreshPending = async () => {
+  const refreshPending = useCallback(async () => {
     const cnt = await offlineDb.pendingScans.count();
     setPendingCount(cnt);
-  };
+  }, []);
 
-  const loadHorarios = async () => {
+  const loadHorarios = useCallback(async () => {
+    setLoadingHorarios(true);
+    setHorariosError(null);
     try {
       const data = await apiFetch<HorarioConductor[]>('/abordaje/mis-horarios');
       setHorarios(data);
-      if (data.length > 0 && !selectedHorario) {
-        setSelectedHorario(data[0].idHorario);
+      if (data.length > 0) {
+        setSelectedHorario((prev) => prev ?? data[0].idHorario);
       }
-    } catch {
-      toast.info('Sin conexión: puedes verificar boletos con manifiestos guardados localmente.');
+    } catch (err) {
+      const msg =
+        err instanceof Error && navigator.onLine
+          ? err.message
+          : 'Sin conexión: puedes verificar boletos con manifiestos guardados localmente.';
+      setHorariosError(msg);
+      if (!navigator.onLine) {
+        toast.info('Modo sin conexión activo. Usa los manifiestos descargados.');
+      }
+    } finally {
+      setLoadingHorarios(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    loadHorarios();
-    refreshPending();
+    void loadHorarios();
+    void refreshPending();
 
     const onOnline = () => setOnline(true);
     const onOffline = () => setOnline(false);
@@ -84,7 +100,7 @@ export const ConductorDashboard = () => {
       window.removeEventListener('offline', onOffline);
       controlsRef.current?.stop();
     };
-  }, []);
+  }, [loadHorarios, refreshPending]);
 
   useEffect(() => {
     if (!selectedHorario) return;
@@ -96,7 +112,7 @@ export const ConductorDashboard = () => {
       const m = await apiFetch<OfflineManifest>(`/abordaje/horarios/${horarioId}/manifiesto`);
       await saveManifestOffline(m);
       setManifest(m);
-      toast.success(`Manifiesto #${horarioId} guardado offline (${m.boletos.length} boletos)`);
+      toast.success(`Manifiesto #${horarioId} guardado sin conexión (${m.boletos.length} boletos)`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'No se pudo descargar el manifiesto');
     }
@@ -120,13 +136,10 @@ export const ConductorDashboard = () => {
       } catch (err) {
         const e = err as Error & { status?: number; data?: ScanFeedback };
         if (e.status && e.status >= 400 && e.status < 500) {
-          setFeedback(
-            e.data || { ok: false, resultado: 'RECHAZADO', message: e.message }
-          );
+          setFeedback(e.data || { ok: false, resultado: 'RECHAZADO', message: e.message });
           toast.error(e.message);
           return;
         }
-        // Error de red real -> cae a verificación criptográfica offline Ed25519
       }
     }
 
@@ -170,7 +183,7 @@ export const ConductorDashboard = () => {
         if (result) {
           controlsRef.current?.stop();
           setScanningCamera(false);
-          procesarQrToken(result.getText());
+          void procesarQrToken(result.getText());
         }
       });
     } catch {
@@ -181,143 +194,192 @@ export const ConductorDashboard = () => {
 
   return (
     <div className="space-y-6">
-      <div className="bg-white p-6 rounded-2xl border border-surface-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-surface-900">Panel de Abordaje del Conductor</h1>
-          <p className="text-sm text-surface-500">
-            Verificación criptográfica Ed25519 online y 100% offline.
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <span
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold ${
-              online ? 'bg-success-100 text-success-700' : 'bg-warning-100 text-warning-800'
-            }`}
-          >
-            {online ? 'En línea' : <><CloudOff className="w-3.5 h-3.5" /> Modo Offline</>}
-          </span>
-          {pendingCount > 0 && (
-            <button
-              onClick={sincronizarPendientes}
-              className="px-3.5 py-1.5 rounded-xl bg-brand-600 text-white text-xs font-bold flex items-center gap-1.5"
+      <PageHeader
+        title="Control de abordaje"
+        subtitle="Verificación criptográfica de pases QR con soporte en línea y sin conexión."
+        actions={
+          <>
+            <span
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold ${
+                online
+                  ? 'bg-success-50 text-success-800 border border-success-200'
+                  : 'bg-warning-100 text-warning-900 border border-warning-300'
+              }`}
             >
-              <RefreshCw className="w-3.5 h-3.5" /> Sincronizar ({pendingCount})
-            </button>
-          )}
-        </div>
-      </div>
+              {online ? (
+                <>
+                  <Wifi className="w-3.5 h-3.5" aria-hidden="true" /> En línea
+                </>
+              ) : (
+                <>
+                  <CloudOff className="w-3.5 h-3.5" aria-hidden="true" /> Sin conexión
+                </>
+              )}
+            </span>
+            {pendingCount > 0 && (
+              <button type="button" onClick={sincronizarPendientes} className="gb-btn-primary text-xs tabular-nums">
+                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                Sincronizar ({pendingCount})
+              </button>
+            )}
+          </>
+        }
+      />
+
+      {horariosError && <ErrorBanner message={horariosError} onRetry={loadHorarios} />}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="bg-white p-5 rounded-2xl border border-surface-200 space-y-3">
-          <h2 className="font-bold text-surface-800 flex items-center gap-2">
-            <Users className="w-4 h-4 text-brand-600" /> Tus Salidas Asignadas
+        <section aria-label="Salidas asignadas" className="gb-panel p-5 space-y-3">
+          <h2 className="font-bold text-surface-900 flex items-center gap-2">
+            <Users className="w-4 h-4 text-brand-700" aria-hidden="true" />
+            Salidas asignadas
           </h2>
-          {horarios.length === 0 ? (
-            <p className="text-xs text-surface-500">No hay viajes asignados o sin conexión inicial.</p>
-          ) : (
-            <div className="space-y-2.5">
-              {horarios.map((h) => (
-                <div
-                  key={h.idHorario}
-                  onClick={() => setSelectedHorario(h.idHorario)}
-                  className={`p-3.5 rounded-xl border cursor-pointer transition ${
-                    selectedHorario === h.idHorario
-                      ? 'border-brand-500 bg-brand-50'
-                      : 'border-surface-200 hover:border-brand-300'
-                  }`}
-                >
-                  <div className="font-bold text-sm">{h.origenNombre} → {h.destinoNombre}</div>
-                  <div className="text-xs text-surface-600">{h.fecha} · {h.horaSalida} · Bus #{h.unidadNumero}</div>
-                  <div className="text-xs text-brand-700 font-semibold mt-1">
-                    Abordados: {h.pasajerosAbordados} / {h.pasajerosConfirmados}
-                  </div>
-                </div>
+
+          {loadingHorarios ? (
+            <div role="status" aria-live="polite" className="space-y-2.5">
+              <span className="sr-only">Cargando salidas asignadas...</span>
+              {[1, 2].map((i) => (
+                <div key={i} className="h-20 w-full gb-skeleton" />
               ))}
             </div>
+          ) : horarios.length === 0 ? (
+            <EmptyState
+              title="No hay viajes asignados"
+              description="Cuando la cooperativa te asigne una salida aparecerá aquí."
+            />
+          ) : (
+            <div className="space-y-2.5">
+              {horarios.map((h) => {
+                const selected = selectedHorario === h.idHorario;
+                return (
+                  <button
+                    key={h.idHorario}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => setSelectedHorario(h.idHorario)}
+                    className={`w-full text-left p-3.5 rounded-xl border transition-colors ${
+                      selected
+                        ? 'border-brand-600 bg-brand-50'
+                        : 'border-surface-200 bg-white hover:border-brand-400'
+                    }`}
+                  >
+                    <div className="font-bold text-sm text-surface-900">
+                      {h.origenNombre} → {h.destinoNombre}
+                    </div>
+                    <div className="text-xs text-surface-700 tabular-nums mt-0.5">
+                      {formatTripDateShort(h.fecha)} · {h.horaSalida} · Bus #{h.unidadNumero}
+                    </div>
+                    <div className="text-xs text-brand-800 font-semibold mt-1 tabular-nums">
+                      Abordados: {h.pasajerosAbordados} / {h.pasajerosConfirmados}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           )}
+
           {selectedHorario && (
             <button
-              onClick={() => descargarManifiesto(selectedHorario)}
-              className="w-full py-2.5 rounded-xl bg-surface-900 text-white text-xs font-bold flex items-center justify-center gap-2"
+              type="button"
+              onClick={() => void descargarManifiesto(selectedHorario)}
+              className="w-full min-h-[44px] py-2.5 px-4 rounded-lg bg-surface-900 hover:bg-surface-800 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
             >
-              <Download className="w-4 h-4" /> Preparar viaje sin conexión
+              <Download className="w-4 h-4" aria-hidden="true" />
+              Preparar viaje sin conexión
             </button>
           )}
-        </div>
+        </section>
 
-        <div className="lg:col-span-2 bg-white p-6 rounded-2xl border border-surface-200 space-y-5">
+        <section aria-label="Escáner de boletos" className="lg:col-span-2 gb-panel p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="font-bold text-lg text-surface-900 flex items-center gap-2">
-              <ScanLine className="w-5 h-5 text-brand-600" /> Escáner de Boletos QR
+              <ScanLine className="w-5 h-5 text-brand-700" aria-hidden="true" />
+              Escáner de boletos QR
             </h2>
             {!scanningCamera ? (
               <button
+                type="button"
                 disabled={!selectedHorario}
                 onClick={startCamera}
-                className="px-4 py-2 rounded-xl bg-brand-600 text-white text-xs font-bold flex items-center gap-2 disabled:opacity-40"
+                className="gb-btn-primary min-h-[44px]"
               >
-                <Camera className="w-4 h-4" /> Activar Cámara
+                <Camera className="w-4 h-4" aria-hidden="true" />
+                Activar cámara
               </button>
             ) : (
               <button
+                type="button"
                 onClick={() => {
                   controlsRef.current?.stop();
                   setScanningCamera(false);
                 }}
-                className="px-4 py-2 rounded-xl bg-danger-600 text-white text-xs font-bold"
+                className="min-h-[44px] px-4 py-2 rounded-lg bg-danger-600 hover:bg-danger-700 text-white text-sm font-semibold transition-colors"
               >
-                Detener Cámara
+                Detener cámara
               </button>
             )}
           </div>
 
           {scanningCamera && (
-            <video ref={videoRef} className="w-full max-h-64 rounded-2xl bg-black object-cover" />
+            <video ref={videoRef} className="w-full max-h-64 rounded-xl bg-black object-cover" />
           )}
 
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              procesarQrToken(manualToken);
+              void procesarQrToken(manualToken);
               setManualToken('');
             }}
-            className="flex gap-2"
+            className="space-y-2"
           >
-            <input
-              value={manualToken}
-              onChange={(e) => setManualToken(e.target.value)}
-              placeholder="Pega o escanea con lector USB el token GB1..."
-              className="flex-1 rounded-xl border border-surface-300 px-3.5 py-2.5 text-xs font-mono"
-            />
-            <button
-              type="submit"
-              disabled={!selectedHorario || !manualToken.trim()}
-              className="px-5 py-2.5 rounded-xl bg-brand-600 text-white text-xs font-bold disabled:opacity-40"
-            >
-              Verificar
-            </button>
+            <label htmlFor="conductor-manual-token" className="gb-label">
+              Código QR o lectura con escáner USB
+            </label>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                id="conductor-manual-token"
+                name="manualToken"
+                type="text"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={manualToken}
+                onChange={(e) => setManualToken(e.target.value)}
+                placeholder="Pega o escanea el código GB1..."
+                className="gb-input font-mono text-xs flex-1"
+              />
+              <button
+                type="submit"
+                disabled={!selectedHorario || !manualToken.trim()}
+                className="gb-btn-primary min-h-[44px] px-5 shrink-0"
+              >
+                Verificar boleto
+              </button>
+            </div>
           </form>
 
           {feedback && (
             <div
-              className={`p-4 rounded-2xl border flex items-start gap-3 ${
+              role="status"
+              aria-live="assertive"
+              className={`p-5 rounded-xl border-2 flex items-start gap-3.5 ${
                 feedback.ok
-                  ? 'bg-success-50 border-success-300 text-success-900'
-                  : 'bg-danger-50 border-danger-300 text-danger-900'
+                  ? 'bg-success-50 border-success-400 text-success-950'
+                  : 'bg-danger-50 border-danger-400 text-danger-950'
               }`}
             >
               {feedback.ok ? (
-                <CheckCircle2 className="w-6 h-6 text-success-600 shrink-0" />
+                <CheckCircle2 className="w-7 h-7 text-success-700 shrink-0 mt-0.5" aria-hidden="true" />
               ) : (
-                <XCircle className="w-6 h-6 text-danger-600 shrink-0" />
+                <XCircle className="w-7 h-7 text-danger-700 shrink-0 mt-0.5" aria-hidden="true" />
               )}
-              <div className="text-sm">
-                <div className="font-black">
-                  {feedback.resultado} {feedback.offlineMode ? '(OFFLINE)' : '(ONLINE)'}
+              <div className="space-y-1">
+                <div className="text-base font-black tracking-tight">
+                  {feedback.resultado} · {feedback.offlineMode ? 'Sin conexión' : 'En línea'}
                 </div>
-                <div>{feedback.message}</div>
+                <div className="text-sm font-medium">{feedback.message}</div>
                 {feedback.asientos && (
-                  <div className="text-xs font-semibold mt-1">
+                  <div className="text-sm font-bold tabular-nums pt-0.5">
                     Asientos: {feedback.asientos.join(', ')}
                   </div>
                 )}
@@ -326,23 +388,28 @@ export const ConductorDashboard = () => {
           )}
 
           {manifest && (
-            <div className="space-y-2 pt-2 border-t border-surface-100">
-              <div className="text-xs font-bold text-surface-500 uppercase">
+            <div className="space-y-2.5 pt-3 border-t border-surface-200">
+              <h3 className="text-xs font-semibold text-surface-700 tabular-nums">
                 Manifiesto descargado ({manifest.boletos.length} boletos)
-              </div>
-              <div className="max-h-56 overflow-y-auto space-y-2">
+              </h3>
+              <ul className="max-h-56 overflow-y-auto divide-y divide-surface-200 border border-surface-200 rounded-xl">
                 {manifest.boletos.map((b) => (
-                  <div key={b.idBoleto} className="flex items-center justify-between text-xs p-2.5 bg-surface-50 rounded-xl">
+                  <li
+                    key={b.idBoleto}
+                    className="flex flex-wrap items-center justify-between gap-2 text-xs p-3 bg-white tabular-nums"
+                  >
                     <div>
-                      <strong>{b.pasajeroNombre}</strong> ({b.pasajeroCedula}) · Asientos {b.asientos.join(', ')}
+                      <strong className="text-surface-900">{b.pasajeroNombre}</strong>{' '}
+                      <span className="text-surface-600">({b.pasajeroCedula})</span> · Asientos{' '}
+                      <strong>{b.asientos.join(', ')}</strong>
                     </div>
-                    <span className="font-bold">{b.estado}</span>
-                  </div>
+                    <span className="font-semibold text-surface-800">{b.estado}</span>
+                  </li>
                 ))}
-              </div>
+              </ul>
             </div>
           )}
-        </div>
+        </section>
       </div>
     </div>
   );

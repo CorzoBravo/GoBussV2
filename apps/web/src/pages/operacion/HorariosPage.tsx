@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Calendar, Clock, Plus, Power, Repeat, Trash2, Wand2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Calendar, CalendarRange, Clock, Plus, Power, Repeat, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiFetch, getLocalTodayIso } from '../../services/api';
 import { useCoopRucSelector } from './UnidadesPage';
+import { EmptyState, ErrorBanner, PageHeader, TableSkeleton } from '../../components/PageState';
+import { formatTripDateShort } from '../../utils/format';
 
 interface TramoDia {
   horaSalida: string;
@@ -10,13 +12,13 @@ interface TramoDia {
 }
 
 const DIAS_SEMANA = [
-  { value: 1, label: 'L' },
-  { value: 2, label: 'M' },
-  { value: 3, label: 'X' },
-  { value: 4, label: 'J' },
-  { value: 5, label: 'V' },
-  { value: 6, label: 'S' },
-  { value: 7, label: 'D' },
+  { value: 1, label: 'L', name: 'Lunes' },
+  { value: 2, label: 'M', name: 'Martes' },
+  { value: 3, label: 'X', name: 'Miércoles' },
+  { value: 4, label: 'J', name: 'Jueves' },
+  { value: 5, label: 'V', name: 'Viernes' },
+  { value: 6, label: 'S', name: 'Sábado' },
+  { value: 7, label: 'D', name: 'Domingo' },
 ];
 
 function addHoursToTime(hhmm: string, hoursToAdd: number): string | null {
@@ -47,6 +49,8 @@ export const HorariosPage = () => {
   const [rutas, setRutas] = useState<Array<{ id: number; precio: number; rutaGeneral: { origen: { nombre: string }; destino: { nombre: string } } }>>([]);
   const [unidades, setUnidades] = useState<Array<{ id: number; numero: number; placa: string }>>([]);
   const [conductores, setConductores] = useState<Array<{ cedula: string; nombre: string }>>([]);
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [rutaFinalId, setRutaFinalId] = useState('');
   const [unidadId, setUnidadId] = useState('');
@@ -60,31 +64,41 @@ export const HorariosPage = () => {
     { horaSalida: '18:00', rutaFinalId: '' },
   ]);
 
-  // Generador automático de turnos sucesivos en el día
   const [genInicio, setGenInicio] = useState('06:00');
   const [genCantidad, setGenCantidad] = useState(4);
   const [genIntervalo, setGenIntervalo] = useState(4);
   const [rutaRetornoId, setRutaRetornoId] = useState('');
 
-  // Recurrencia semanal
   const [isRecurrente, setIsRecurrente] = useState(false);
   const [fechaFin, setFechaFin] = useState(today);
   const [diasSemana, setDiasSemana] = useState<number[]>([1, 2, 3, 4, 5]);
   const [submitting, setSubmitting] = useState(false);
 
-  const load = () => {
+  const load = useCallback(async () => {
     if (!ruc) return;
-    apiFetch<{ content: typeof horarios }>(`/horarios/cooperativa/${ruc}?size=50`)
-      .then((r) => setHorarios(r.content))
-      .catch(() => {});
-    apiFetch<typeof rutas>(`/rutas/cooperativas/${ruc}`).then(setRutas).catch(() => {});
-    apiFetch<typeof unidades>(`/cooperativas/${ruc}/unidades`).then(setUnidades).catch(() => {});
-    apiFetch<typeof conductores>(`/cooperativas/${ruc}/conductores`).then(setConductores).catch(() => {});
-  };
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const [hRes, rRes, uRes, cRes] = await Promise.all([
+        apiFetch<{ content: typeof horarios }>(`/horarios/cooperativa/${ruc}?size=50`),
+        apiFetch<typeof rutas>(`/rutas/cooperativas/${ruc}`),
+        apiFetch<typeof unidades>(`/cooperativas/${ruc}/unidades`),
+        apiFetch<typeof conductores>(`/cooperativas/${ruc}/conductores`),
+      ]);
+      setHorarios(hRes.content);
+      setRutas(rRes);
+      setUnidades(uRes);
+      setConductores(cRes);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'No pudimos cargar los horarios.');
+    } finally {
+      setLoading(false);
+    }
+  }, [ruc]);
 
   useEffect(() => {
-    load();
-  }, [ruc]);
+    void load();
+  }, [load]);
 
   const toggleDia = (dia: number) => {
     setDiasSemana((prev) =>
@@ -159,7 +173,7 @@ export const HorariosPage = () => {
         body: JSON.stringify(payload),
       });
       toast.success(`${created.length} salida(s) programadas correctamente`);
-      load();
+      await load();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Error al programar horarios');
     } finally {
@@ -170,7 +184,7 @@ export const HorariosPage = () => {
   const toggleStatus = async (idHorario: number) => {
     try {
       await apiFetch(`/horarios/cooperativa/${ruc}/${idHorario}/toggle-status`, { method: 'PATCH' });
-      load();
+      await load();
     } catch {
       toast.error('No se pudo cambiar el estado del horario');
     }
@@ -178,25 +192,49 @@ export const HorariosPage = () => {
 
   return (
     <div className="space-y-6">
-      <div className="bg-white p-6 rounded-2xl border border-surface-200 flex flex-wrap justify-between items-center gap-4">
-        <div>
-          <h1 className="text-2xl font-bold">Horarios de Salida</h1>
-          <p className="text-sm text-surface-500">
-            Programa múltiples viajes sucesivos por unidad en el mismo día y/o repítelos por semana.
-          </p>
-        </div>
-        {isAdmin && (
-          <select value={ruc} onChange={(e) => setRuc(e.target.value)} className="rounded-xl border px-3 py-2 text-sm">
-            {coops.map((c) => <option key={c.ruc} value={c.ruc}>{c.nombre}</option>)}
-          </select>
-        )}
-      </div>
+      <PageHeader
+        title="Horarios de salida"
+        subtitle="Programa múltiples viajes sucesivos por unidad en el mismo día o repítelos por semana."
+        actions={
+          isAdmin && (
+            <div className="min-w-[220px]">
+              <label htmlFor="horarios-coop" className="gb-label">
+                Cooperativa
+              </label>
+              <select
+                id="horarios-coop"
+                value={ruc}
+                onChange={(e) => setRuc(e.target.value)}
+                className="gb-input"
+              >
+                {coops.map((c) => (
+                  <option key={c.ruc} value={c.ruc}>
+                    {c.nombre}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )
+        }
+      />
 
-      <form onSubmit={crear} className="bg-white p-6 rounded-2xl border border-surface-200 space-y-5">
+      <form onSubmit={crear} aria-labelledby="horarios-form-title" className="gb-panel p-6 space-y-5">
+        <h2 id="horarios-form-title" className="font-bold text-surface-900">
+          Programar salidas
+        </h2>
+
         <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
           <div>
-            <label className="block text-xs font-bold text-surface-500 uppercase mb-1">Ruta principal</label>
-            <select required value={rutaFinalId} onChange={(e) => setRutaFinalId(e.target.value)} className="w-full rounded-xl border border-surface-300 px-3 py-2 text-sm">
+            <label htmlFor="horario-ruta" className="gb-label">
+              Ruta principal
+            </label>
+            <select
+              id="horario-ruta"
+              required
+              value={rutaFinalId}
+              onChange={(e) => setRutaFinalId(e.target.value)}
+              className="gb-input"
+            >
               <option value="">Seleccionar ruta...</option>
               {rutas.map((r) => (
                 <option key={r.id} value={r.id}>
@@ -206,85 +244,153 @@ export const HorariosPage = () => {
             </select>
           </div>
           <div>
-            <label className="block text-xs font-bold text-surface-500 uppercase mb-1">Unidad</label>
-            <select required value={unidadId} onChange={(e) => setUnidadId(e.target.value)} className="w-full rounded-xl border border-surface-300 px-3 py-2 text-sm">
+            <label htmlFor="horario-unidad" className="gb-label">
+              Unidad
+            </label>
+            <select
+              id="horario-unidad"
+              required
+              value={unidadId}
+              onChange={(e) => setUnidadId(e.target.value)}
+              className="gb-input"
+            >
               <option value="">Seleccionar unidad...</option>
               {unidades.map((u) => (
-                <option key={u.id} value={u.id}>#{u.numero} ({u.placa})</option>
+                <option key={u.id} value={u.id}>
+                  #{u.numero} ({u.placa})
+                </option>
               ))}
             </select>
           </div>
           <div>
-            <label className="block text-xs font-bold text-surface-500 uppercase mb-1">Conductor</label>
-            <select required value={conductorCedula} onChange={(e) => setConductorCedula(e.target.value)} className="w-full rounded-xl border border-surface-300 px-3 py-2 text-sm">
+            <label htmlFor="horario-conductor" className="gb-label">
+              Conductor
+            </label>
+            <select
+              id="horario-conductor"
+              required
+              value={conductorCedula}
+              onChange={(e) => setConductorCedula(e.target.value)}
+              className="gb-input"
+            >
               <option value="">Seleccionar conductor...</option>
               {conductores.map((c) => (
-                <option key={c.cedula} value={c.cedula}>{c.nombre}</option>
+                <option key={c.cedula} value={c.cedula}>
+                  {c.nombre}
+                </option>
               ))}
             </select>
           </div>
           <div>
-            <label className="block text-xs font-bold text-surface-500 uppercase mb-1">
+            <label htmlFor="horario-fecha" className="gb-label">
               {isRecurrente ? 'Fecha inicial' : 'Fecha de salida'}
             </label>
-            <input required type="date" min={today} value={fecha} onChange={(e) => setFecha(e.target.value)} className="w-full rounded-xl border border-surface-300 px-3 py-2 text-sm" />
+            <input
+              id="horario-fecha"
+              required
+              type="date"
+              min={today}
+              value={fecha}
+              onChange={(e) => setFecha(e.target.value)}
+              className="gb-input tabular-nums"
+            />
           </div>
         </div>
 
-        {/* Salidas en el mismo día (única o sucesivas) */}
-        <div className="p-4 rounded-2xl bg-surface-50 border border-surface-200 space-y-4">
+        <div className="border-t border-surface-200 pt-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <label className="flex items-center gap-2 text-sm font-bold text-surface-800 cursor-pointer">
+            <label htmlFor="horario-modo-sucesivo" className="flex items-center gap-2 text-sm font-semibold text-surface-900 cursor-pointer">
               <input
+                id="horario-modo-sucesivo"
                 type="checkbox"
                 checked={modoSucesivo}
                 onChange={(e) => setModoSucesivo(e.target.checked)}
                 className="w-4 h-4 rounded text-brand-600"
               />
-              <Clock className="w-4 h-4 text-brand-600" />
-              Múltiples salidas sucesivas en el mismo día (ej. 4 viajes/día)
+              <Clock className="w-4 h-4 text-brand-700" aria-hidden="true" />
+              Múltiples salidas sucesivas en el mismo día
             </label>
             {modoSucesivo && (
               <button
                 type="button"
                 onClick={() => setTramos((prev) => [...prev, { horaSalida: '20:00', rutaFinalId: '' }])}
                 disabled={tramos.length >= 12}
-                className="px-3 py-1.5 rounded-xl bg-white border border-surface-300 text-xs font-bold flex items-center gap-1 hover:border-brand-500"
+                className="gb-btn-secondary min-h-[36px] px-3 py-1.5 text-xs"
               >
-                <Plus className="w-3.5 h-3.5" /> Agregar hora
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                Agregar hora
               </button>
             )}
           </div>
 
           {!modoSucesivo ? (
             <div className="max-w-xs">
-              <label className="block text-xs font-bold text-surface-500 uppercase mb-1">Hora de salida</label>
+              <label htmlFor="horario-hora-unica" className="gb-label">
+                Hora de salida
+              </label>
               <input
+                id="horario-hora-unica"
                 type="time"
                 required
                 value={tramos[0]?.horaSalida || '08:00'}
                 onChange={(e) => setTramos([{ horaSalida: e.target.value, rutaFinalId: '' }])}
-                className="w-full rounded-xl border border-surface-300 bg-white px-3 py-2 text-sm"
+                className="gb-input tabular-nums"
               />
             </div>
           ) : (
             <div className="space-y-4">
-              <div className="grid grid-cols-2 md:grid-cols-5 gap-2.5 items-end bg-white p-3 rounded-xl border border-surface-200">
+              <div className="grid grid-cols-2 md:grid-cols-5 gap-2.5 items-end bg-surface-50 p-3.5 rounded-xl border border-surface-200">
                 <div>
-                  <label className="block text-[11px] font-bold text-surface-500 uppercase mb-1">Inicio</label>
-                  <input type="time" value={genInicio} onChange={(e) => setGenInicio(e.target.value)} className="w-full rounded-lg border border-surface-300 px-2.5 py-1.5 text-xs" />
+                  <label htmlFor="gen-inicio" className="gb-label">
+                    Inicio
+                  </label>
+                  <input
+                    id="gen-inicio"
+                    type="time"
+                    value={genInicio}
+                    onChange={(e) => setGenInicio(e.target.value)}
+                    className="gb-input min-h-[38px] text-xs tabular-nums"
+                  />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-surface-500 uppercase mb-1">Viajes/día</label>
-                  <input type="number" min={1} max={12} value={genCantidad} onChange={(e) => setGenCantidad(Number(e.target.value))} className="w-full rounded-lg border border-surface-300 px-2.5 py-1.5 text-xs" />
+                  <label htmlFor="gen-cantidad" className="gb-label">
+                    Viajes por día
+                  </label>
+                  <input
+                    id="gen-cantidad"
+                    type="number"
+                    min={1}
+                    max={12}
+                    value={genCantidad}
+                    onChange={(e) => setGenCantidad(Number(e.target.value))}
+                    className="gb-input min-h-[38px] text-xs tabular-nums"
+                  />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-surface-500 uppercase mb-1">Cada (horas)</label>
-                  <input type="number" min={0.5} max={12} step={0.5} value={genIntervalo} onChange={(e) => setGenIntervalo(Number(e.target.value))} className="w-full rounded-lg border border-surface-300 px-2.5 py-1.5 text-xs" />
+                  <label htmlFor="gen-intervalo" className="gb-label">
+                    Cada (horas)
+                  </label>
+                  <input
+                    id="gen-intervalo"
+                    type="number"
+                    min={0.5}
+                    max={12}
+                    step={0.5}
+                    value={genIntervalo}
+                    onChange={(e) => setGenIntervalo(Number(e.target.value))}
+                    className="gb-input min-h-[38px] text-xs tabular-nums"
+                  />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-bold text-surface-500 uppercase mb-1">Alternar retorno (opc.)</label>
-                  <select value={rutaRetornoId} onChange={(e) => setRutaRetornoId(e.target.value)} className="w-full rounded-lg border border-surface-300 px-2 py-1.5 text-xs">
+                  <label htmlFor="gen-retorno" className="gb-label">
+                    Alternar retorno
+                  </label>
+                  <select
+                    id="gen-retorno"
+                    value={rutaRetornoId}
+                    onChange={(e) => setRutaRetornoId(e.target.value)}
+                    className="gb-input min-h-[38px] text-xs"
+                  >
                     <option value="">Misma ruta</option>
                     {rutas.map((r) => (
                       <option key={r.id} value={r.id}>
@@ -296,42 +402,46 @@ export const HorariosPage = () => {
                 <button
                   type="button"
                   onClick={generarTurnosSucesivos}
-                  className="py-1.5 px-3 rounded-lg bg-surface-900 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                  className="min-h-[38px] px-3 py-1.5 rounded-lg bg-surface-900 hover:bg-surface-800 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
                 >
-                  <Wand2 className="w-3.5 h-3.5" /> Autogenerar
+                  <CalendarRange className="w-3.5 h-3.5" aria-hidden="true" />
+                  Generar turnos
                 </button>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                 {tramos.map((t, idx) => (
-                  <div key={idx} className="bg-white p-3 rounded-xl border border-surface-200 space-y-2">
+                  <div key={idx} className="bg-surface-50 p-3 rounded-xl border border-surface-200 space-y-2">
                     <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-bold text-brand-700">Viaje #{idx + 1}</span>
+                      <span className="text-xs font-semibold text-brand-800 tabular-nums">Viaje #{idx + 1}</span>
                       {tramos.length > 1 && (
                         <button
                           type="button"
+                          aria-label={`Eliminar viaje #${idx + 1}`}
                           onClick={() => setTramos((prev) => prev.filter((_, i) => i !== idx))}
-                          className="text-danger-500 hover:text-danger-700"
+                          className="min-w-[28px] min-h-[28px] inline-flex items-center justify-center rounded text-danger-600 hover:bg-danger-50"
                         >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
                       )}
                     </div>
                     <input
                       type="time"
                       required
+                      aria-label={`Hora de salida viaje #${idx + 1}`}
                       value={t.horaSalida}
                       onChange={(e) =>
                         setTramos((prev) => prev.map((item, i) => (i === idx ? { ...item, horaSalida: e.target.value } : item)))
                       }
-                      className="w-full rounded-lg border border-surface-300 px-2.5 py-1.5 text-xs font-semibold"
+                      className="gb-input min-h-[36px] text-xs font-semibold tabular-nums"
                     />
                     <select
+                      aria-label={`Ruta viaje #${idx + 1}`}
                       value={t.rutaFinalId}
                       onChange={(e) =>
                         setTramos((prev) => prev.map((item, i) => (i === idx ? { ...item, rutaFinalId: e.target.value } : item)))
                       }
-                      className="w-full rounded-lg border border-surface-200 px-2 py-1 text-[11px] text-surface-600"
+                      className="gb-input min-h-[36px] text-xs text-surface-700"
                     >
                       <option value="">Usar ruta principal</option>
                       {rutas.map((r) => (
@@ -347,106 +457,149 @@ export const HorariosPage = () => {
           )}
         </div>
 
-        {/* Recurrencia por días de la semana */}
-        <div className="p-4 rounded-2xl bg-surface-50 border border-surface-200 space-y-3">
-          <label className="flex items-center gap-2 text-sm font-bold text-surface-800 cursor-pointer">
+        <div className="border-t border-surface-200 pt-5 space-y-3">
+          <label htmlFor="horario-recurrente" className="flex items-center gap-2 text-sm font-semibold text-surface-900 cursor-pointer">
             <input
+              id="horario-recurrente"
               type="checkbox"
               checked={isRecurrente}
               onChange={(e) => setIsRecurrente(e.target.checked)}
               className="w-4 h-4 rounded text-brand-600"
             />
-            <Repeat className="w-4 h-4 text-brand-600" />
+            <Repeat className="w-4 h-4 text-brand-700" aria-hidden="true" />
             Repetir este patrón en un rango de fechas (horario recurrente)
           </label>
 
           {isRecurrente && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
               <div>
-                <span className="block text-xs font-bold text-surface-500 uppercase mb-2">Días de la semana</span>
+                <span className="gb-label mb-2">Días de la semana</span>
                 <div className="flex flex-wrap gap-2">
-                  {DIAS_SEMANA.map((d) => (
-                    <button
-                      key={d.value}
-                      type="button"
-                      onClick={() => toggleDia(d.value)}
-                      className={`w-9 h-9 rounded-full text-xs font-bold transition ${
-                        diasSemana.includes(d.value)
-                          ? 'bg-brand-600 text-white shadow-sm'
-                          : 'bg-white border border-surface-300 text-surface-600'
-                      }`}
-                    >
-                      {d.label}
-                    </button>
-                  ))}
+                  {DIAS_SEMANA.map((d) => {
+                    const active = diasSemana.includes(d.value);
+                    return (
+                      <button
+                        key={d.value}
+                        type="button"
+                        aria-pressed={active}
+                        aria-label={d.name}
+                        onClick={() => toggleDia(d.value)}
+                        className={`min-w-[40px] min-h-[40px] rounded-lg text-xs font-bold transition-colors ${
+                          active
+                            ? 'bg-brand-600 text-white'
+                            : 'bg-white border border-surface-300 text-surface-700 hover:bg-surface-100'
+                        }`}
+                      >
+                        {d.label}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
               <div>
-                <label className="text-xs font-bold text-surface-500 uppercase mb-1 flex items-center gap-1">
-                  <Calendar className="w-3.5 h-3.5" /> Repetir hasta (Fecha Fin)
+                <label htmlFor="horario-fecha-fin" className="gb-label inline-flex items-center gap-1">
+                  <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
+                  Repetir hasta
                 </label>
                 <input
+                  id="horario-fecha-fin"
                   type="date"
                   required={isRecurrente}
                   min={fecha}
                   value={fechaFin}
                   onChange={(e) => setFechaFin(e.target.value)}
-                  className="w-full rounded-xl border border-surface-300 bg-white px-3 py-2 text-sm"
+                  className="gb-input tabular-nums"
                 />
               </div>
             </div>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-          <div className="text-xs font-semibold text-surface-600">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-surface-200">
+          <div className="text-xs font-semibold text-surface-700 tabular-nums">
             Resumen: se programarán <strong className="text-brand-700">{totalEstimado} salida(s)</strong> ({diasEnRango} día(s) × {viajesPorDia} viaje(s)/día)
           </div>
           <button
             type="submit"
             disabled={submitting || totalEstimado === 0}
-            className="px-6 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 disabled:opacity-40 text-white font-bold text-sm"
+            className="gb-btn-primary px-6"
           >
-            {submitting ? 'Programando...' : 'Programar Horarios'}
+            {submitting ? 'Programando...' : 'Programar horarios'}
           </button>
         </div>
       </form>
 
-      <div className="bg-white rounded-2xl border border-surface-200 overflow-hidden">
-        <table className="w-full text-sm text-left">
-          <thead className="bg-surface-50 text-xs uppercase text-surface-500">
-            <tr>
-              <th className="p-4">Ruta</th>
-              <th className="p-4">Fecha / Hora</th>
-              <th className="p-4">Unidad</th>
-              <th className="p-4">Conductor</th>
-              <th className="p-4">Disponibles</th>
-              <th className="p-4 text-right">Estado</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-surface-100">
-            {horarios.map((h) => (
-              <tr key={h.idHorario} className={!h.activo ? 'opacity-55 bg-surface-50' : ''}>
-                <td className="p-4 font-semibold">{h.origenNombre} → {h.destinoNombre}</td>
-                <td className="p-4">{h.fecha} · <strong>{h.horaSalida}</strong></td>
-                <td className="p-4">#{h.unidadNumero} ({h.unidadPlaca})</td>
-                <td className="p-4">{h.conductorNombre || '-'}</td>
-                <td className="p-4 font-bold text-brand-700">{h.asientosDisponibles} libres</td>
-                <td className="p-4 text-right">
-                  <button
-                    onClick={() => toggleStatus(h.idHorario)}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold ${
-                      h.activo ? 'bg-success-100 text-success-700' : 'bg-surface-200 text-surface-600'
-                    }`}
-                  >
-                    <Power className="w-3 h-3" /> {h.activo ? 'Activo' : 'Inactivo'}
-                  </button>
-                </td>
+      {errorMsg && <ErrorBanner message={errorMsg} onRetry={load} />}
+
+      {loading ? (
+        <TableSkeleton label="Cargando horarios..." />
+      ) : !errorMsg && horarios.length === 0 ? (
+        <EmptyState
+          title="No hay horarios programados"
+          description="Usa el formulario superior para publicar las salidas de la cooperativa."
+        />
+      ) : (
+        <div className="gb-panel overflow-x-auto">
+          <table className="w-full text-sm text-left border-collapse">
+            <caption className="sr-only">Horarios de salida programados</caption>
+            <thead className="bg-surface-50 border-b border-surface-200 text-xs font-semibold text-surface-600">
+              <tr>
+                <th scope="col" className="p-4">
+                  Ruta
+                </th>
+                <th scope="col" className="p-4">
+                  Fecha y hora
+                </th>
+                <th scope="col" className="p-4">
+                  Unidad
+                </th>
+                <th scope="col" className="p-4">
+                  Conductor
+                </th>
+                <th scope="col" className="p-4">
+                  Disponibles
+                </th>
+                <th scope="col" className="p-4 text-right">
+                  Estado
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody className="divide-y divide-surface-100 tabular-nums">
+              {horarios.map((h) => (
+                <tr key={h.idHorario} className={!h.activo ? 'bg-surface-50 text-surface-600' : ''}>
+                  <td className="p-4 font-semibold text-surface-900">
+                    {h.origenNombre} → {h.destinoNombre}
+                  </td>
+                  <td className="p-4 whitespace-nowrap">
+                    {formatTripDateShort(h.fecha)} · <strong>{h.horaSalida}</strong>
+                  </td>
+                  <td className="p-4 whitespace-nowrap">
+                    #{h.unidadNumero} ({h.unidadPlaca})
+                  </td>
+                  <td className="p-4">{h.conductorNombre || '—'}</td>
+                  <td className="p-4 font-semibold text-brand-700 whitespace-nowrap">
+                    {h.asientosDisponibles} libres
+                  </td>
+                  <td className="p-4 text-right whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={() => void toggleStatus(h.idHorario)}
+                      className={`inline-flex items-center gap-1 min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold transition-colors ${
+                        h.activo
+                          ? 'bg-success-50 text-success-800 border border-success-200 hover:bg-success-100'
+                          : 'bg-surface-200 text-surface-700 border border-surface-300 hover:bg-surface-300'
+                      }`}
+                    >
+                      <Power className="w-3 h-3" aria-hidden="true" />
+                      {h.activo ? 'Activo' : 'Inactivo'}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 };
