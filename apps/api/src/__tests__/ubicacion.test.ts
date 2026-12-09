@@ -221,7 +221,7 @@ describe('Ubicación de pasajero, clima, alertas y auditoría geo de compras', (
     ).json()) as { id: number };
     await req(
       '/api/cooperativas/8800000000001/conductores',
-      { method: 'POST', body: JSON.stringify({ cedula: '8800000009', nombre: 'Conductor Geo' }) },
+      { method: 'POST', body: JSON.stringify({ cedula: '1710000033', nombre: 'Conductor Geo' }) },
       coopACookies
     );
 
@@ -235,7 +235,7 @@ describe('Ubicación de pasajero, clima, alertas y auditoría geo de compras', (
         body: JSON.stringify({
           rutaFinalId: rf.id,
           unidadId: uni.id,
-          conductorCedula: '8800000009',
+          conductorCedula: '1710000033',
           fecha: hoyEc,
           horaSalida: '23:59',
         }),
@@ -252,7 +252,7 @@ describe('Ubicación de pasajero, clima, alertas y auditoría geo de compras', (
         body: JSON.stringify({
           rutaFinalId: rf.id,
           unidadId: uni.id,
-          conductorCedula: '8800000009',
+          conductorCedula: '1710000033',
           fecha: mananaEc,
           horaSalida: '08:00',
         }),
@@ -263,7 +263,7 @@ describe('Ubicación de pasajero, clima, alertas y auditoría geo de compras', (
     const reg = await req('/api/registro/pasajero', {
       method: 'POST',
       body: JSON.stringify({
-        cedula: '8800000001',
+        cedula: '1710000041',
         nombres: 'Lucía Pasajera',
         email: 'lucia-geo@test.ec',
         password: 'UserPassword123!',

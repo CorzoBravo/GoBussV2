@@ -2,11 +2,16 @@ import { Hono } from 'hono';
 import { eq } from 'drizzle-orm';
 import { CambiarClaveInicialSchema, RegisterPasajeroSchema } from '@gobuss/shared';
 import { schema } from '../db/pg';
+import { createFieldCrypto } from '../services/field-crypto';
 import { createAuthMiddleware, createRateLimitMiddleware, type AppDeps, type AppEnv } from '../middleware/auth-guard';
+
+/** Intentos de inicio de sesión por cuenta en la ventana (cuenta bloqueada temporalmente al excederlos). */
+export const LOGIN_MAX_ATTEMPTS = 8;
+export const LOGIN_WINDOW_SECONDS = 15 * 60;
 
 export function buildAuthAccountRoutes(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
-  const authRateLimit = createRateLimitMiddleware(deps.locks, 'auth', 30, 60);
+  const authRateLimit = createRateLimitMiddleware(deps, 'auth', 30, 60);
 
   // Registro público de pasajero con Better Auth + rol USUARIO
   app.post('/registro/pasajero', authRateLimit, async (c) => {
@@ -55,7 +60,7 @@ export function buildAuthAccountRoutes(deps: AppDeps): Hono<AppEnv> {
         .set({
           role: 'USUARIO',
           cedula,
-          celular: celular ?? null,
+          celular: await createFieldCrypto(deps.config.dataEncryptionKey).encrypt(celular),
           mustChangePassword: false,
         })
         .where(eq(schema.user.id, payload.user.id));
@@ -151,6 +156,23 @@ export function buildAuthAccountRoutes(deps: AppDeps): Hono<AppEnv> {
 
   // Better Auth endpoint handler (sign-in/username, sign-out, get-session, etc.)
   app.use('/auth/*', authRateLimit);
+  // Límite de intentos por cuenta (además del límite por IP): frena fuerza bruta distribuida
+  app.use('/auth/sign-in/*', async (c, next) => {
+    if (c.req.method !== 'POST') return next();
+    const body = (await c.req.raw.clone().json().catch(() => null)) as
+      | { username?: unknown; email?: unknown }
+      | null;
+    const ident = String(body?.username ?? body?.email ?? '').trim().toLowerCase().slice(0, 100);
+    if (!ident) return next();
+    const allowed = await deps.locks.checkRateLimit(`login-account:${ident}`, LOGIN_MAX_ATTEMPTS, LOGIN_WINDOW_SECONDS);
+    if (!allowed) {
+      return c.json(
+        { message: 'Demasiados intentos para esta cuenta. Espera unos minutos e inténtalo de nuevo.' },
+        429
+      );
+    }
+    return next();
+  });
   app.all('/auth/sign-up/*', (c) =>
     c.json(
       {

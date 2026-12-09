@@ -60,8 +60,8 @@ async function resolveOptionalUserId(deps: AppDeps, headers: Headers): Promise<s
 export function buildRutasHorariosRoutes(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   const authMw = createAuthMiddleware(deps);
-  const sseLimiter = createRateLimitMiddleware(deps.locks, 'seats-stream', 30, 60);
-  const tileLimiter = createRateLimitMiddleware(deps.locks, 'map-tiles', 180, 60);
+  const sseLimiter = createRateLimitMiddleware(deps, 'seats-stream', 30, 60);
+  const tileLimiter = createRateLimitMiddleware(deps, 'map-tiles', 180, 60);
 
   // ==========================================
   // CIUDADES & RUTAS (Público lectura / Admin escritura)

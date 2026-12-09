@@ -16,6 +16,7 @@ import {
   type AppDeps,
   type AppEnv,
 } from '../middleware/auth-guard';
+import { createFieldCrypto } from '../services/field-crypto';
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -36,6 +37,11 @@ function parseDateRange(
 
 export function buildOperacionRoutes(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
+  const fieldCrypto = createFieldCrypto(deps.config.dataEncryptionKey);
+  const revealCelular = async <T extends { celular: string | null }>(row: T): Promise<T> => ({
+    ...row,
+    celular: await fieldCrypto.decrypt(row.celular),
+  });
   const authMw = createAuthMiddleware(deps);
 
   // ==========================================
@@ -125,7 +131,7 @@ export function buildOperacionRoutes(deps: AppDeps): Hono<AppEnv> {
       .select()
       .from(schema.conductores)
       .where(and(eq(schema.conductores.cooperativaRuc, ruc), eq(schema.conductores.activo, true)));
-    return c.json(list);
+    return c.json(await Promise.all(list.map(revealCelular)));
   });
 
   app.post('/cooperativas/:ruc/conductores', authMw, requireRoles('ADMIN', 'COOPERATIVA'), async (c) => {
@@ -174,7 +180,7 @@ export function buildOperacionRoutes(deps: AppDeps): Hono<AppEnv> {
         role: 'CONDUCTOR',
         cooperativaRuc: ruc,
         cedula: d.cedula,
-        celular: d.celular ?? null,
+        celular: await fieldCrypto.encrypt(d.celular),
         mustChangePassword: true,
         temporaryUntil,
       })
@@ -187,13 +193,13 @@ export function buildOperacionRoutes(deps: AppDeps): Hono<AppEnv> {
         userId: signUp.user.id,
         cooperativaRuc: ruc,
         nombre: d.nombre,
-        celular: d.celular ?? null,
+        celular: await fieldCrypto.encrypt(d.celular),
         rutaAsignadaId: d.rutaAsignadaId ?? null,
         unidadAsignadaId: d.unidadAsignadaId ?? null,
       })
       .returning();
 
-    return c.json({ ...created, claveTemporal }, 201);
+    return c.json({ ...(await revealCelular(created)), claveTemporal }, 201);
   });
 
   app.post('/cooperativas/:ruc/conductores/:cedula/clave-temporal', authMw, requireRoles('ADMIN', 'COOPERATIVA'), async (c) => {
@@ -239,11 +245,15 @@ export function buildOperacionRoutes(deps: AppDeps): Hono<AppEnv> {
 
     const [updated] = await deps.db
       .update(schema.conductores)
-      .set(parsed.data)
+      .set(
+        parsed.data.celular === undefined
+          ? parsed.data
+          : { ...parsed.data, celular: await fieldCrypto.encrypt(parsed.data.celular) }
+      )
       .where(and(eq(schema.conductores.cedula, cedula), eq(schema.conductores.cooperativaRuc, ruc)))
       .returning();
     if (!updated) return c.json({ message: 'Conductor no encontrado' }, 404);
-    return c.json(updated);
+    return c.json(await revealCelular(updated));
   });
 
   app.delete('/cooperativas/:ruc/conductores/:cedula', authMw, requireRoles('ADMIN', 'COOPERATIVA'), async (c) => {
@@ -277,7 +287,7 @@ export function buildOperacionRoutes(deps: AppDeps): Hono<AppEnv> {
       .select()
       .from(schema.ayudantes)
       .where(and(eq(schema.ayudantes.cooperativaRuc, ruc), eq(schema.ayudantes.activo, true)));
-    return c.json(list);
+    return c.json(await Promise.all(list.map(revealCelular)));
   });
 
   app.post('/cooperativas/:ruc/ayudantes', authMw, requireRoles('ADMIN', 'COOPERATIVA'), async (c) => {
@@ -302,11 +312,11 @@ export function buildOperacionRoutes(deps: AppDeps): Hono<AppEnv> {
         cedula: d.cedula,
         cooperativaRuc: ruc,
         nombres: d.nombres,
-        celular: d.celular ?? null,
+        celular: await fieldCrypto.encrypt(d.celular),
         conductorCedula: d.conductorCedula ?? null,
       })
       .returning();
-    return c.json(created, 201);
+    return c.json(await revealCelular(created), 201);
   });
 
   app.put('/cooperativas/:ruc/ayudantes/:cedula', authMw, requireRoles('ADMIN', 'COOPERATIVA'), async (c) => {
@@ -320,11 +330,15 @@ export function buildOperacionRoutes(deps: AppDeps): Hono<AppEnv> {
 
     const [updated] = await deps.db
       .update(schema.ayudantes)
-      .set(parsed.data)
+      .set(
+        parsed.data.celular === undefined
+          ? parsed.data
+          : { ...parsed.data, celular: await fieldCrypto.encrypt(parsed.data.celular) }
+      )
       .where(and(eq(schema.ayudantes.cedula, cedula), eq(schema.ayudantes.cooperativaRuc, ruc)))
       .returning();
     if (!updated) return c.json({ message: 'Ayudante no encontrado' }, 404);
-    return c.json(updated);
+    return c.json(await revealCelular(updated));
   });
 
   app.delete('/cooperativas/:ruc/ayudantes/:cedula', authMw, requireRoles('ADMIN', 'COOPERATIVA'), async (c) => {

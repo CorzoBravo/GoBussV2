@@ -25,8 +25,8 @@ import { hasHorarioDeparted, hoursUntilDeparture } from '../utils/datetime';
 export function buildBoletosAbordajeRoutes(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   const authMw = createAuthMiddleware(deps);
-  const reserveLimiter = createRateLimitMiddleware(deps.locks, 'reserve', 40, 60);
-  const boletoLimiter = createRateLimitMiddleware(deps.locks, 'boletos', 20, 60);
+  const reserveLimiter = createRateLimitMiddleware(deps, 'reserve', 40, 60);
+  const boletoLimiter = createRateLimitMiddleware(deps, 'boletos', 20, 60);
 
   // ==========================================
   // RESERVAS TEMPORALES EN REDIS (TTL 15m + SSE)

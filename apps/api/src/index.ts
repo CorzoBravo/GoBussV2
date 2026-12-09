@@ -12,6 +12,7 @@ import { BullMqEmailQueue, MemoryEmailQueue, type EmailQueueService } from './se
 import { SimulatedPaymentGateway } from './services/payment-gateway';
 import { typstPdfGenerator } from './services/pdf-typst';
 import { createApp } from './app';
+import { resolveBunClientIp } from './utils/client-ip';
 
 function loadRootEnvIfPresent() {
   const candidates = [
@@ -68,7 +69,9 @@ async function main() {
     emailQueue = new MemoryEmailQueue(config);
   }
 
+  let server: ReturnType<typeof Bun.serve> | undefined;
   const app = createApp({
+    resolveClientIp: (req) => resolveBunClientIp(server?.requestIP(req)?.address, req.headers),
     db,
     auth,
     config,
@@ -81,14 +84,14 @@ async function main() {
   });
 
   console.log(`🚌 GoBuss v2 API escuchando en http://0.0.0.0:${config.port}`);
-  const server = Bun.serve({
+  server = Bun.serve({
     port: config.port,
     fetch: app.fetch,
     idleTimeout: 120,
   });
 
   const shutdown = async () => {
-    server.stop(true);
+    server?.stop(true);
     await realtime.close().catch(() => {});
     await emailQueue.close().catch(() => {});
     await locks.close().catch(() => {});

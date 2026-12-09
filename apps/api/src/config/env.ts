@@ -9,6 +9,8 @@ export interface AppConfig {
   corsOrigins: string[];
   ed25519PrivateKey: string;
   ed25519PublicKey: string;
+  /** Clave AES-256 (64 hex) para cifrar datos personales en reposo; opcional. */
+  dataEncryptionKey?: string;
   brevoApiKey: string;
   brevoSenderEmail: string;
   brevoSenderName: string;
@@ -81,6 +83,7 @@ export function loadConfig(
     bootstrapAdmin: env.GOBUSS_BOOTSTRAP_ADMIN === 'true',
     adminPassword: env.GOBUSS_ADMIN_PASSWORD || '',
     adminAllowedEmails,
+    dataEncryptionKey: env.DATA_ENCRYPTION_KEY?.trim() || undefined,
     cfAccessTeamDomain: env.CF_ACCESS_TEAM_DOMAIN?.trim() || undefined,
     cfAccessAud: env.CF_ACCESS_AUD?.trim() || undefined,
     googleWalletIssuerId: env.GOOGLE_WALLET_ISSUER_ID || undefined,

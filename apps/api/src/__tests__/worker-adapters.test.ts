@@ -156,7 +156,7 @@ describe('Cloudflare Worker adapters (PostgresSeatLockManager & pdf-lib)', () =>
   test('createRateLimitMiddleware prioriza cf-connecting-ip sobre x-forwarded-for', async () => {
     const locks = new MemorySeatLockManager();
     const app = new Hono<AppEnv>();
-    app.use('/test', createRateLimitMiddleware(locks, 'login', 1, 60));
+    app.use('/test', createRateLimitMiddleware({ locks }, 'login', 1, 60));
     app.get('/test', (c) => c.json({ ok: true }));
 
     const first = await app.request('http://localhost/test', {

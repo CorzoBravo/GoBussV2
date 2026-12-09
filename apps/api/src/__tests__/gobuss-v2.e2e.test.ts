@@ -22,6 +22,7 @@ describe('GoBuss v2 E2E (Better Auth + Redis Locks + Typst + QR Ed25519 + Wallet
   let locks: MemorySeatLockManager;
   let db: ReturnType<typeof createPgliteDb>;
 
+  let config: ReturnType<typeof loadConfig>;
   let adminCookies = '';
   let coopACookies = '';
   let pasajero1Cookies = '';
@@ -57,7 +58,7 @@ describe('GoBuss v2 E2E (Better Auth + Redis Locks + Typst + QR Ed25519 + Wallet
     db = createPgliteDb(pglite);
     await ensureSchema(db);
 
-    const config = loadConfig({
+    config = loadConfig({
       NODE_ENV: 'test',
       BETTER_AUTH_SECRET: 'test-only-better-auth-secret-minimum-32-chars!!',
       BETTER_AUTH_URL: 'http://localhost:3000',
@@ -148,7 +149,7 @@ describe('GoBuss v2 E2E (Better Auth + Redis Locks + Typst + QR Ed25519 + Wallet
       '/api/cooperativas/9900000000001/conductores',
       {
         method: 'POST',
-        body: JSON.stringify({ cedula: '9900000003', nombre: 'Conductor QA' }),
+        body: JSON.stringify({ cedula: '1710000025', nombre: 'Conductor QA' }),
       },
       coopACookies
     );
@@ -164,7 +165,7 @@ describe('GoBuss v2 E2E (Better Auth + Redis Locks + Typst + QR Ed25519 + Wallet
         body: JSON.stringify({
           rutaFinalId: rf.id,
           unidadId: uni.id,
-          conductorCedula: '9900000003',
+          conductorCedula: '1710000025',
           fecha: fechaFutura,
           horaSalida: '08:00',
         }),
@@ -179,7 +180,7 @@ describe('GoBuss v2 E2E (Better Auth + Redis Locks + Typst + QR Ed25519 + Wallet
     const p1 = await req('/api/registro/pasajero', {
       method: 'POST',
       body: JSON.stringify({
-        cedula: '9900000001',
+        cedula: '1710000009',
         nombres: 'Pasajero Uno',
         email: 'p1@test.ec',
         password: 'UserPassword123!',
@@ -191,7 +192,7 @@ describe('GoBuss v2 E2E (Better Auth + Redis Locks + Typst + QR Ed25519 + Wallet
     const p2 = await req('/api/registro/pasajero', {
       method: 'POST',
       body: JSON.stringify({
-        cedula: '9900000002',
+        cedula: '1710000017',
         nombres: 'Pasajero Dos',
         email: 'p2@test.ec',
         password: 'UserPassword123!',
@@ -209,7 +210,7 @@ describe('GoBuss v2 E2E (Better Auth + Redis Locks + Typst + QR Ed25519 + Wallet
   test('conductor con clave temporal debe cambiarla antes de operar', async () => {
     const login = await req('/api/auth/sign-in/username', {
       method: 'POST',
-      body: JSON.stringify({ username: '9900000003', password: conductorTempPass }),
+      body: JSON.stringify({ username: '1710000025', password: conductorTempPass }),
     });
     expect(login.status).toBe(200);
     const tempCookies = extractCookies(login);
@@ -229,13 +230,13 @@ describe('GoBuss v2 E2E (Better Auth + Redis Locks + Typst + QR Ed25519 + Wallet
     // Verificar que la clave anterior dejó de servir y la nueva emite sesión válida
     const oldLogin = await req('/api/auth/sign-in/username', {
       method: 'POST',
-      body: JSON.stringify({ username: '9900000003', password: conductorTempPass }),
+      body: JSON.stringify({ username: '1710000025', password: conductorTempPass }),
     });
     expect(oldLogin.status).not.toBe(200);
 
     const newLogin = await req('/api/auth/sign-in/username', {
       method: 'POST',
-      body: JSON.stringify({ username: '9900000003', password: 'NuevaClaveSegura2026!' }),
+      body: JSON.stringify({ username: '1710000025', password: 'NuevaClaveSegura2026!' }),
     });
     expect(newLogin.status).toBe(200);
     conductorCookies = extractCookies(newLogin);
@@ -348,7 +349,7 @@ describe('GoBuss v2 E2E (Better Auth + Redis Locks + Typst + QR Ed25519 + Wallet
       .values({
         rutaFinalId: rfRow!.id,
         unidadId: uniRow!.id,
-        conductorCedula: '9900000003',
+        conductorCedula: '1710000025',
         fecha: yesterday,
         horaSalida: '08:00',
         activo: true,
@@ -375,7 +376,7 @@ describe('GoBuss v2 E2E (Better Auth + Redis Locks + Typst + QR Ed25519 + Wallet
     expect(reservePast.status).toBe(400);
 
     // Simular un lock previo y verificar que /boletos también bloquea si el viaje ya salió
-    await locks.acquire(pastHorario.id, [1], (await db.query.user.findFirst({ where: eq(schema.user.username, '9900000001') }))!.id, 300);
+    await locks.acquire(pastHorario.id, [1], (await db.query.user.findFirst({ where: eq(schema.user.username, '1710000009') }))!.id, 300);
     const buyPast = await req(
       '/api/boletos',
       { method: 'POST', body: JSON.stringify({ horarioId: pastHorario.id, asientosNumeros: [1] }) },
@@ -388,11 +389,11 @@ describe('GoBuss v2 E2E (Better Auth + Redis Locks + Typst + QR Ed25519 + Wallet
     const todayEc = getNowInEcuador().fecha;
     const [todayPast] = await db
       .insert(schema.horarios)
-      .values({ rutaFinalId: rfRow!.id, unidadId: uniRow!.id, conductorCedula: '9900000003', fecha: todayEc, horaSalida: '00:01', activo: true })
+      .values({ rutaFinalId: rfRow!.id, unidadId: uniRow!.id, conductorCedula: '1710000025', fecha: todayEc, horaSalida: '00:01', activo: true })
       .returning();
     const [todayFuture] = await db
       .insert(schema.horarios)
-      .values({ rutaFinalId: rfRow!.id, unidadId: uniRow!.id, conductorCedula: '9900000003', fecha: todayEc, horaSalida: '23:59', activo: true })
+      .values({ rutaFinalId: rfRow!.id, unidadId: uniRow!.id, conductorCedula: '1710000025', fecha: todayEc, horaSalida: '23:59', activo: true })
       .returning();
     await db.insert(schema.asientosHorario).values([
       { horarioId: todayPast.id, numeroAsiento: 1, estado: 'DISPONIBLE' },
@@ -424,7 +425,7 @@ describe('GoBuss v2 E2E (Better Auth + Redis Locks + Typst + QR Ed25519 + Wallet
         body: JSON.stringify({
           rutaFinalId: rfRow!.id,
           unidadId: uniRow!.id,
-          conductorCedula: '9900000003',
+          conductorCedula: '1710000025',
           fecha: f1,
           isRecurrente: true,
           fechaFin: f2,
@@ -451,7 +452,7 @@ describe('GoBuss v2 E2E (Better Auth + Redis Locks + Typst + QR Ed25519 + Wallet
         body: JSON.stringify({
           rutaFinalId: rfRow!.id,
           unidadId: uniRow!.id,
-          conductorCedula: '9900000003',
+          conductorCedula: '1710000025',
           fecha: f1,
           horaSalida: '10:00',
         }),
@@ -707,5 +708,65 @@ describe('GoBuss v2 E2E (Better Auth + Redis Locks + Typst + QR Ed25519 + Wallet
       conductorCookies
     );
     expect(badDate.status).toBe(400);
+  });
+  test('seguridad: cédula inválida rechazada, celular cifrado en reposo y bloqueo por intentos de login', async () => {
+    const bad = await req('/api/registro/pasajero', {
+      method: 'POST',
+      body: JSON.stringify({ cedula: '1710000008', nombres: 'Dígito Malo', email: 'malo@test.ec', password: 'UserPassword123!' }),
+    });
+    expect(bad.status).toBe(400);
+
+    const ok = await req('/api/registro/pasajero', {
+      method: 'POST',
+      body: JSON.stringify({
+        cedula: '0100000009',
+        nombres: 'Con Celular',
+        email: 'cel@test.ec',
+        celular: '0991112233',
+        password: 'UserPassword123!',
+      }),
+    });
+    expect(ok.status).toBe(201);
+    const row = await db.query.user.findFirst({ where: eq(schema.user.email, 'cel@test.ec') });
+    expect(row?.celular).toBe('0991112233'); // sin DATA_ENCRYPTION_KEY queda en claro (compatibilidad)
+
+    // Con clave configurada el celular se guarda cifrado y la API lo devuelve descifrado
+    const encApp = createApp({
+      db,
+      auth: createAuth(db, { ...config, dataEncryptionKey: 'c3'.repeat(32) }),
+      config: { ...config, dataEncryptionKey: 'c3'.repeat(32) },
+      locks: new MemorySeatLockManager(),
+      realtime: new RealtimeHub(),
+      emailQueue: new MemoryEmailQueue(config),
+      payment: new SimulatedPaymentGateway(),
+      pdf: typstPdfGenerator,
+    });
+    const created = await encApp.request('/api/cooperativas/9900000000001/ayudantes', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie: coopACookies },
+      body: JSON.stringify({ cedula: '1710000009', nombres: 'Ayudante Cifrado', celular: '0987654321' }),
+    });
+    expect(created.status).toBe(201);
+    expect(((await created.json()) as { celular: string }).celular).toBe('0987654321');
+    const stored = await db.query.ayudantes.findFirst({ where: eq(schema.ayudantes.cedula, '1710000009') });
+    expect(stored?.celular).toStartWith('enc:v1:');
+    expect(stored?.celular).not.toContain('0987654321');
+    const listed = await encApp.request('/api/cooperativas/9900000000001/ayudantes', {
+      headers: { cookie: coopACookies },
+    });
+    const listedRows = (await listed.json()) as Array<{ cedula: string; celular: string }>;
+    expect(listedRows.find((r) => r.cedula === '1710000009')?.celular).toBe('0987654321');
+
+    // Bloqueo por cuenta: tras 8 intentos fallidos el siguiente recibe 429
+    let last = 0;
+    for (let i = 0; i < 10; i++) {
+      const r = await req('/api/auth/sign-in/username', {
+        method: 'POST',
+        headers: { 'cf-connecting-ip': `198.51.100.${i + 1}` }, // IPs distintas: solo el límite por cuenta aplica
+        body: JSON.stringify({ username: 'victima-lockout', password: 'incorrecta-123' }),
+      });
+      last = r.status;
+    }
+    expect(last).toBe(429);
   });
 });

@@ -71,3 +71,10 @@ En carreteras interprovinciales de Ecuador (zonas andinas o rurales) la conectiv
 - [x] `wrangler.jsonc` y `.env` excluidos en `.gitignore`.
 - [x] Secretos (`BETTER_AUTH_SECRET`, `ED25519_PRIVATE_KEY`, `ED25519_PUBLIC_KEY`, `BREVO_API_KEY`) gestionados con `wrangler secret put`.
 - [ ] **Rotación recomendada antes de auditoría final:** Si la contraseña original de PostgreSQL en Supabase se usó en pruebas previas, rótala desde el panel de Supabase y actualiza el binding en Hyperdrive (`wrangler hyperdrive update ...`).
+
+## Endurecimiento adicional (diciembre 2026)
+
+- **Cédula:** el registro y el alta de conductores/ayudantes validan la cédula ecuatoriana (provincia, tercer dígito y dígito verificador módulo 10). Un documento con letras se acepta como pasaporte.
+- **Intentos de login:** además del límite por IP (30/min), cada cuenta admite 8 intentos de inicio de sesión cada 15 minutos; al excederlos responde 429. Compromiso conocido: un atacante puede bloquear temporalmente a una víctima concreta; es preferible a permitir fuerza bruta.
+- **IP del cliente:** en Cloudflare se usa solo `CF-Connecting-IP`. En Docker se usa `X-Real-IP` únicamente si la conexión TCP viene de una red privada (nginx); `X-Forwarded-For` se ignora.
+- **Cifrado en reposo:** los celulares de usuarios, conductores y ayudantes se cifran con AES-256-GCM si `DATA_ENCRYPTION_KEY` está definida. La cédula y el correo **no** se cifran porque son identificadores de inicio de sesión y claves de búsqueda; protegerlos exigiría índices ciegos. Las coordenadas GPS ya se almacenan redondeadas a ~1 km.
