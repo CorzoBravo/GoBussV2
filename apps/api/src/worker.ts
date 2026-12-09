@@ -17,6 +17,7 @@ export { SeatRoomDO };
 export interface WorkerEnv extends Env {
   DATABASE_URL?: string;
   ED25519_PUBLIC_KEY?: string;
+  DATA_ENCRYPTION_KEY?: string;
   BREVO_API_KEY?: string;
   ADMIN_ALLOWED_EMAILS?: string;
   CF_ACCESS_TEAM_DOMAIN?: string;
@@ -53,6 +54,7 @@ function extractStringEnv(env: WorkerEnv): Record<string, string | undefined> {
     CORS_ORIGIN: env.CORS_ORIGIN,
     ED25519_PRIVATE_KEY: env.ED25519_PRIVATE_KEY,
     ED25519_PUBLIC_KEY: env.ED25519_PUBLIC_KEY,
+    DATA_ENCRYPTION_KEY: env.DATA_ENCRYPTION_KEY,
     BREVO_API_KEY: env.BREVO_API_KEY,
     BREVO_SENDER_EMAIL: env.BREVO_SENDER_EMAIL,
     BREVO_SENDER_NAME: env.BREVO_SENDER_NAME,

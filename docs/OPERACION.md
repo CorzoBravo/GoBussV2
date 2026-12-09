@@ -29,6 +29,7 @@ fuera de GitHub, descarga uno mensualmente y guárdalo en otro lugar (por ejempl
 
 - `ED25519_PRIVATE_KEY` / `ED25519_PUBLIC_KEY`: si se pierde la privada, no se pueden emitir boletos nuevos verificables
   con la misma clave. Si se **rota**, los boletos ya emitidos dejan de validar. Guárdalas en un gestor de contraseñas.
+- `DATA_ENCRYPTION_KEY`: cifra los celulares en reposo (AES-256-GCM). Es **irrecuperable**: sin ella los datos cifrados no se pueden leer, y el respaldo de la base tampoco ayuda. Guárdala en un gestor de contraseñas. En Cloudflare: `wrangler secret put DATA_ENCRYPTION_KEY`. Los valores en claro anteriores se siguen leyendo; solo los registros nuevos o editados se cifran.
 - `BETTER_AUTH_SECRET`: si cambia, todas las sesiones activas se invalidan.
 - `BREVO_API_KEY` y los IDs de Cloudflare: re-emitibles desde sus paneles.
 
