@@ -8,6 +8,7 @@ import { useAuth } from '../context/AuthProvider';
 export const Register = () => {
   const [form, setForm] = useState({ cedula: '', nombres: '', email: '', celular: '', password: '' });
   const [showPassword, setShowPassword] = useState(false);
+  const [aceptaPoliticas, setAceptaPoliticas] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const { refreshProfile } = useAuth();
@@ -169,7 +170,29 @@ export const Register = () => {
               </div>
             </div>
 
-            <button type="submit" disabled={loading} className="w-full gb-btn-primary">
+            <div className="flex items-start gap-2">
+              <input
+                id="reg-politicas"
+                type="checkbox"
+                required
+                checked={aceptaPoliticas}
+                onChange={(e) => setAceptaPoliticas(e.target.checked)}
+                className="mt-1 h-4 w-4 shrink-0"
+              />
+              <label htmlFor="reg-politicas" className="text-xs text-surface-700">
+                Acepto los{' '}
+                <Link to="/terminos" target="_blank" className="font-semibold text-brand-700 underline">
+                  Términos de uso
+                </Link>{' '}
+                y la{' '}
+                <Link to="/privacidad" target="_blank" className="font-semibold text-brand-700 underline">
+                  Política de privacidad
+                </Link>
+                , incluido el tratamiento de mi ubicación aproximada para prevención de fraude.
+              </label>
+            </div>
+
+            <button type="submit" disabled={loading || !aceptaPoliticas} className="w-full gb-btn-primary">
               {loading ? 'Creando cuenta...' : 'Crear cuenta'}
             </button>
           </form>

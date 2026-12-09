@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -16,7 +16,6 @@ import {
   ShieldCheck,
   Smartphone,
   Users,
-  X,
 } from 'lucide-react';
 import { apiFetch, getLocalTodayIso } from '../../services/api';
 import { useAuth } from '../../context/AuthProvider';
@@ -72,8 +71,6 @@ export const Landing = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [selectedHorario, setSelectedHorario] = useState<number | null>(null);
 
-  const termsDialogRef = useRef<HTMLDialogElement | null>(null);
-  const privacyDialogRef = useRef<HTMLDialogElement | null>(null);
 
   const runSearch = useCallback(
     async (ori: string, dst: string, fch: string, hora: string) => {
@@ -634,89 +631,15 @@ export const Landing = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-4 text-xs font-semibold text-surface-700">
-            <button
-              type="button"
-              onClick={() => termsDialogRef.current?.showModal()}
-              className="hover:text-brand-700 underline-offset-4 hover:underline py-2"
-            >
+            <Link to="/terminos" className="hover:text-brand-700 underline-offset-4 hover:underline py-2">
               Términos de uso
-            </button>
-            <button
-              type="button"
-              onClick={() => privacyDialogRef.current?.showModal()}
-              className="hover:text-brand-700 underline-offset-4 hover:underline py-2"
-            >
+            </Link>
+            <Link to="/privacidad" className="hover:text-brand-700 underline-offset-4 hover:underline py-2">
               Privacidad
-            </button>
+            </Link>
           </div>
         </div>
       </footer>
-
-      <dialog
-        ref={termsDialogRef}
-        aria-labelledby="terms-title"
-        onClick={(e) => {
-          if (e.target === e.currentTarget) termsDialogRef.current?.close();
-        }}
-        className="rounded-xl border border-surface-200 p-6 max-w-lg w-[calc(100%-2rem)] shadow-2xl backdrop:bg-surface-900/50"
-      >
-        <div className="flex items-center justify-between gap-3 mb-3">
-          <h2 id="terms-title" className="text-lg font-bold text-surface-900">
-            Términos de uso · GoBuss
-          </h2>
-          <button
-            type="button"
-            onClick={() => termsDialogRef.current?.close()}
-            aria-label="Cerrar términos de uso"
-            className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-lg text-surface-600 hover:bg-surface-100 transition-colors"
-          >
-            <X className="w-4 h-4" aria-hidden="true" />
-          </button>
-        </div>
-        <div className="space-y-2 text-sm text-surface-700">
-          <p>
-            GoBuss opera actualmente en entorno de demostración. Los pagos y boletos emitidos durante pruebas no representan cobros bancarios reales ni pasajes comerciales válidos sin confirmación de la cooperativa emisora.
-          </p>
-          <p>
-            Las reservas temporales de asientos se mantienen durante 15 minutos antes de liberarse automáticamente.
-          </p>
-        </div>
-      </dialog>
-
-      <dialog
-        ref={privacyDialogRef}
-        aria-labelledby="privacy-title"
-        onClick={(e) => {
-          if (e.target === e.currentTarget) privacyDialogRef.current?.close();
-        }}
-        className="rounded-xl border border-surface-200 p-6 max-w-lg w-[calc(100%-2rem)] shadow-2xl backdrop:bg-surface-900/50"
-      >
-        <div className="flex items-center justify-between gap-3 mb-3">
-          <h2 id="privacy-title" className="text-lg font-bold text-surface-900">
-            Política de privacidad · GoBuss
-          </h2>
-          <button
-            type="button"
-            onClick={() => privacyDialogRef.current?.close()}
-            aria-label="Cerrar política de privacidad"
-            className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-lg text-surface-600 hover:bg-surface-100 transition-colors"
-          >
-            <X className="w-4 h-4" aria-hidden="true" />
-          </button>
-        </div>
-        <div className="space-y-2 text-sm text-surface-700">
-          <p>
-            Los datos de identificación (nombre, cédula y correo electrónico) se utilizan únicamente para emitir pases de abordar nominativos y enviar copias del boleto al pasajero.
-          </p>
-          <p>
-            Para consultas o eliminación de datos de prueba, escribe a{' '}
-            <a href="mailto:info@gobussec.com" className="font-semibold text-brand-700 underline">
-              info@gobussec.com
-            </a>
-            .
-          </p>
-        </div>
-      </dialog>
 
       {selectedHorario && (
         <AsientosModal

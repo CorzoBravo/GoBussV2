@@ -108,7 +108,7 @@ export function buildBoletosAbordajeRoutes(deps: AppDeps): Hono<AppEnv> {
     });
   });
 
-  app.delete('/reservas', authMw, async (c) => {
+  app.delete('/reservas', authMw, requireRoles('USUARIO', 'ADMIN'), async (c) => {
     const u = c.get('currentUser');
     const parsed = ReservaAsientosSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ message: 'Datos inválidos' }, 400);
@@ -132,7 +132,10 @@ export function buildBoletosAbordajeRoutes(deps: AppDeps): Hono<AppEnv> {
     if (!parsed.success) return c.json({ message: parsed.error.issues[0]?.message || 'Datos inválidos' }, 400);
 
     const { horarioId, asientosNumeros } = parsed.data;
-    const idempotencyKey = parsed.data.idempotencyKey || `${u.id}-${horarioId}-${asientosNumeros.slice().sort().join('-')}`;
+    // La clave se ata al usuario: evita que otro usuario recupere el boleto (y su QR) enviando la misma clave
+    const idempotencyKey = `${u.id}:${
+      parsed.data.idempotencyKey || `${horarioId}-${asientosNumeros.slice().sort().join('-')}`
+    }`;
 
     // Verificar idempotencia antes de tocar locks
     const existingIdem = await deps.db.query.boletos.findFirst({
@@ -268,6 +271,20 @@ export function buildBoletosAbordajeRoutes(deps: AppDeps): Hono<AppEnv> {
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
+      if (msg.startsWith('SEAT_CONFLICT:') || msg === 'SEATS_INVALID') {
+        await deps.payment
+          .refund({ paymentRef: payResult.paymentRef, amount: montoTotal })
+          .catch((refundErr) =>
+            console.error(
+              JSON.stringify({
+                level: 'error',
+                event: 'refund_after_failed_purchase',
+                paymentRef: payResult.paymentRef,
+                error: refundErr instanceof Error ? refundErr.message : String(refundErr),
+              })
+            )
+          );
+      }
       if (msg.startsWith('SEAT_CONFLICT:')) {
         return c.json({ message: `El asiento ${msg.split(':')[1]} ya fue comprado` }, 409);
       }
@@ -436,16 +453,15 @@ export function buildBoletosAbordajeRoutes(deps: AppDeps): Hono<AppEnv> {
     const hoursLeft = hoursUntilDeparture(String(row.fecha_viaje), String(row.horaSalida));
     const montoReembolso = hoursLeft >= 24 ? Number(row.monto) : 0;
 
-    if (montoReembolso > 0) {
-      await deps.payment.refund({ paymentRef: String(row.payment_ref), amount: montoReembolso });
-    }
-
     const asientos = JSON.parse(String(row.asientos_json || '[]')) as number[];
-    await deps.db.transaction(async (tx) => {
-      await tx
+    // Transición atómica: solo un cancelar concurrente puede pasar de EMITIDO a CANCELADO
+    const cancelled = await deps.db.transaction(async (tx) => {
+      const updated = await tx
         .update(schema.boletos)
         .set({ estado: 'CANCELADO', montoReembolso })
-        .where(eq(schema.boletos.id, id));
+        .where(and(eq(schema.boletos.id, id), eq(schema.boletos.estado, 'EMITIDO')))
+        .returning({ id: schema.boletos.id });
+      if (updated.length === 0) return false;
 
       await tx
         .update(schema.asientosHorario)
@@ -456,7 +472,15 @@ export function buildBoletosAbordajeRoutes(deps: AppDeps): Hono<AppEnv> {
             eq(schema.asientosHorario.boletoId, id)
           )
         );
+      return true;
     });
+    if (!cancelled) {
+      return c.json({ message: 'El boleto ya no se puede cancelar' }, 409);
+    }
+
+    if (montoReembolso > 0) {
+      await deps.payment.refund({ paymentRef: String(row.payment_ref), amount: montoReembolso });
+    }
 
     await deps.realtime.publish({
       horarioId: Number(row.horario_id),

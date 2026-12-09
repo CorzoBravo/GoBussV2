@@ -1,0 +1,29 @@
+name: Monitoreo de disponibilidad
+
+# Gratis. Si falla, GitHub envía correo a quienes vigilan el repositorio (Watch -> Actions).
+# El chequeo de /api/health consulta la base de datos, lo que además evita la pausa
+# por inactividad del plan gratuito de Supabase.
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      SITE_URL: ${{ vars.SITE_URL || 'https://gobussec.com' }}
+    steps:
+      - name: Verificar sitio y API
+        run: |
+          set -euo pipefail
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 --retry 2 --retry-delay 5 "$SITE_URL/")
+          echo "SPA: HTTP $code"; test "$code" = "200"
+          body=$(curl -sS --max-time 20 --retry 2 --retry-delay 5 "$SITE_URL/api/health")
+          echo "$body"
+          echo "$body" | jq -e '.status == "ok" and .database == "connected"' > /dev/null

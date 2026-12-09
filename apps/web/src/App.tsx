@@ -4,6 +4,7 @@ import { Toaster } from 'sonner';
 import { AuthProvider, useAuth } from './context/AuthProvider';
 import { MainLayout } from './layouts/MainLayout';
 import { Landing } from './pages/public/Landing';
+import { LegalPage } from './pages/public/LegalPage';
 import { Login } from './pages/Login';
 import { Register } from './pages/Register';
 import { Dashboard } from './pages/Dashboard';
@@ -21,6 +22,8 @@ import type { Role } from '@gobuss/shared';
 
 const ROUTE_TITLES: Record<string, string> = {
   '/': 'GoBuss · Boletos de Bus Interprovincial en Ecuador',
+  '/privacidad': 'Política de privacidad | GoBuss',
+  '/terminos': 'Términos de uso | GoBuss',
   '/login': 'Iniciar sesión | GoBuss',
   '/register': 'Registro de pasajero | GoBuss',
   '/dashboard': 'Panel de control | GoBuss',
@@ -73,6 +76,8 @@ export function App() {
           <Route path="/" element={<Landing />} />
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
+          <Route path="/privacidad" element={<LegalPage tipo="privacidad" />} />
+          <Route path="/terminos" element={<LegalPage tipo="terminos" />} />
 
           <Route path="/dashboard" element={<ProtectedRoute />}>
             <Route element={<MainLayout />}>
