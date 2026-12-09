@@ -4,6 +4,16 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 GoBuss v2: SaaS B2B2C para venta, emisión criptográfica (QR Ed25519) y verificación online/offline de boletos de bus interprovincial. Bun monorepo en TypeScript; la documentación y los textos de UI están en español. Más detalle en `docs/` (ARQUITECTURA, DOCUMENTACION_TECNICA, SEGURIDAD).
 
+## Commits
+
+Todo commit que haga Claude debe terminar con este trailer de coautor, separado del cuerpo por una línea en blanco, para que GitHub atribuya el commit a `claude` junto con el autor:
+
+```
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+```
+
+Los mensajes siguen el formato `tipo(ámbito): resumen` en español (`feat`, `fix`, `docs`, `test`, ...). No se hace commit directo a `main` (dispara el despliegue a producción): trabajar en una rama `feat/**` y abrir PR.
+
 ## Comandos
 
 Bun `1.4.2` (fijado en CI). Ejecutar desde la raíz:
