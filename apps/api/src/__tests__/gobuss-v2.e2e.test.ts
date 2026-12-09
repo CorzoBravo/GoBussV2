@@ -656,4 +656,56 @@ describe('GoBuss v2 E2E (Better Auth + Redis Locks + Typst + QR Ed25519 + Wallet
     expect(updatedCity.nombre).toBe('Santa Isabel Azuay');
     expect(updatedCity.latitud).toBe(-3.275);
   });
+  test('seguridad: idempotencia atada al usuario, cancelación concurrente única y límite de sincronización', async () => {
+    const key = 'clave-compartida-1';
+    await req('/api/reservas', { method: 'POST', body: JSON.stringify({ horarioId, asientosNumeros: [3] }) }, pasajero2Cookies);
+    const buy = await req(
+      '/api/boletos',
+      { method: 'POST', body: JSON.stringify({ horarioId, asientosNumeros: [3], idempotencyKey: key }) },
+      pasajero2Cookies
+    );
+    expect(buy.status).toBe(201);
+    const owned = (await buy.json()) as { idBoleto: number; qrToken: string };
+
+    // Otro usuario con la misma clave NO debe recibir el boleto (ni el QR) ajeno
+    const steal = await req(
+      '/api/boletos',
+      { method: 'POST', body: JSON.stringify({ horarioId, asientosNumeros: [4], idempotencyKey: key }) },
+      pasajero1Cookies
+    );
+    expect(steal.status).not.toBe(200);
+    expect(steal.status).not.toBe(201);
+    expect(JSON.stringify(await steal.json())).not.toContain(owned.qrToken);
+
+    // El mismo usuario sí recibe su boleto de forma idempotente
+    const replay = await req(
+      '/api/boletos',
+      { method: 'POST', body: JSON.stringify({ horarioId, asientosNumeros: [3], idempotencyKey: key }) },
+      pasajero2Cookies
+    );
+    expect(replay.status).toBe(200);
+    expect(((await replay.json()) as { idBoleto: number }).idBoleto).toBe(owned.idBoleto);
+
+    // Cancelaciones simultáneas: solo una prospera (evita doble reembolso)
+    const [c1, c2] = await Promise.all([
+      req(`/api/boletos/${owned.idBoleto}/cancelar`, { method: 'PATCH' }, pasajero2Cookies),
+      req(`/api/boletos/${owned.idBoleto}/cancelar`, { method: 'PATCH' }, pasajero2Cookies),
+    ]);
+    expect([c1.status, c2.status].sort()).toEqual([200, 409]);
+
+    // Sincronización offline acotada
+    const evento = { qrToken: owned.qrToken, horarioId, scannedAt: new Date().toISOString() };
+    const tooMany = await req(
+      '/api/abordaje/sincronizar',
+      { method: 'POST', body: JSON.stringify({ eventos: Array.from({ length: 501 }, () => evento) }) },
+      conductorCookies
+    );
+    expect(tooMany.status).toBe(400);
+    const badDate = await req(
+      '/api/abordaje/verificar',
+      { method: 'POST', body: JSON.stringify({ qrToken: owned.qrToken, scannedAt: 'no-es-fecha' }) },
+      conductorCookies
+    );
+    expect(badDate.status).toBe(400);
+  });
 });
