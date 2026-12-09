@@ -12,3 +12,7 @@ apps/*/dist/
 .wrangler/
 .cloudflare/
 apps/web/wrangler.jsonc
+
+# Instrucciones locales de Claude Code
+CLAUDE.md
+.claude/
