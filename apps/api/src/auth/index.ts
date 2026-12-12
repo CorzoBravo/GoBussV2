@@ -6,8 +6,39 @@ import { eq } from 'drizzle-orm';
 import type { AppDatabase } from '../db/pg';
 import { schema } from '../db/pg';
 import type { AppConfig } from '../config/env';
+import { accountEmailBody, sendTransactionalEmail, type TransactionalEmail } from '../services/brevo-mailer';
 
-export function createAuth(db: AppDatabase, config: AppConfig) {
+export interface AuthOptions {
+  /** Envío de correos de cuenta; por defecto Brevo. Inyectable en pruebas. */
+  sendEmail?: (mail: TransactionalEmail) => Promise<unknown>;
+  /** Ejecuta trabajo tras responder (Workers: ctx.waitUntil) para no revelar por latencia si un correo existe. */
+  waitUntil?: (promise: Promise<unknown>) => void;
+}
+
+export function createAuth(db: AppDatabase, config: AppConfig, options: AuthOptions = {}) {
+  const deliver = async (mail: TransactionalEmail, link: string): Promise<void> => {
+    try {
+      const sender = options.sendEmail ?? ((m: TransactionalEmail) => sendTransactionalEmail(m, config));
+      const res = (await sender(mail)) as { skipped?: boolean } | undefined;
+      if (res?.skipped) {
+        // Sin Brevo (QA/local) el enlace solo se imprime si el servidor es local; nunca en producción
+        const local = config.betterAuthUrl.startsWith('http://');
+        console.warn(
+          JSON.stringify({ level: 'warn', event: 'account_email_skipped', subject: mail.subject, ...(local ? { link } : {}) })
+        );
+      }
+    } catch (err) {
+      console.error(
+        JSON.stringify({
+          level: 'error',
+          event: 'account_email_failed',
+          subject: mail.subject,
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  };
+
   return betterAuth({
     baseURL: config.betterAuthUrl,
     basePath: '/api/auth',
@@ -21,6 +52,48 @@ export function createAuth(db: AppDatabase, config: AppConfig) {
       enabled: true,
       minPasswordLength: 8,
       maxPasswordLength: 72,
+      resetPasswordTokenExpiresIn: 60 * 60, // 1 hora
+      sendResetPassword: async ({ user, url }) => {
+        await deliver(
+          {
+            toEmail: user.email,
+            toName: user.name,
+            subject: 'Restablece tu contraseña de GoBuss',
+            bodyHtml: accountEmailBody({
+              nombre: user.name,
+              texto: 'Recibimos una solicitud para restablecer tu contraseña. El enlace vence en 1 hora.',
+              url,
+              boton: 'Restablecer contraseña',
+            }),
+          },
+          url
+        );
+      },
+      // Al cambiar la contraseña se cierran las demás sesiones abiertas
+      revokeSessionsOnPasswordReset: true,
+    },
+    emailVerification: {
+      // El envío tras el registro se hace explícitamente en /registro/pasajero: el personal
+      // (conductores/cooperativas) se crea con correos internos que no reciben mensajes.
+      sendOnSignUp: false,
+      expiresIn: 60 * 60 * 24, // 24 horas
+      autoSignInAfterVerification: true,
+      sendVerificationEmail: async ({ user, url }) => {
+        await deliver(
+          {
+            toEmail: user.email,
+            toName: user.name,
+            subject: 'Verifica tu correo en GoBuss',
+            bodyHtml: accountEmailBody({
+              nombre: user.name,
+              texto: 'Confirma tu correo electrónico para poder comprar boletos. El enlace vence en 24 horas.',
+              url,
+              boton: 'Verificar mi correo',
+            }),
+          },
+          url
+        );
+      },
     },
     user: {
       additionalFields: {
@@ -39,6 +112,9 @@ export function createAuth(db: AppDatabase, config: AppConfig) {
       },
     },
     advanced: {
+      ...(options.waitUntil
+        ? { backgroundTasks: { handler: options.waitUntil as (promise: Promise<unknown>) => void } }
+        : {}),
       defaultCookieAttributes: {
         httpOnly: true,
         sameSite: 'lax',

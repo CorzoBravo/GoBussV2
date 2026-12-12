@@ -10,6 +10,7 @@ export interface SessionUser {
   role: Role;
   cedula?: string | null;
   cooperativaRuc?: string | null;
+  emailVerified?: boolean;
   mustChangePassword?: boolean;
 }
 

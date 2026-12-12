@@ -8,6 +8,8 @@ import { createAuthMiddleware, createRateLimitMiddleware, type AppDeps, type App
 /** Intentos de inicio de sesión por cuenta en la ventana (cuenta bloqueada temporalmente al excederlos). */
 export const LOGIN_MAX_ATTEMPTS = 8;
 export const LOGIN_WINDOW_SECONDS = 15 * 60;
+/** Correos de verificación/recuperación por destinatario y hora. */
+export const MAIL_MAX_PER_HOUR = 3;
 
 export function buildAuthAccountRoutes(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
@@ -66,6 +68,19 @@ export function buildAuthAccountRoutes(deps: AppDeps): Hono<AppEnv> {
         .where(eq(schema.user.id, payload.user.id));
     }
 
+    // Verificación de correo: un fallo de envío no debe impedir el registro (se puede reenviar)
+    await deps.auth.api
+      .sendVerificationEmail({ body: { email: email.toLowerCase(), callbackURL: '/dashboard' } })
+      .catch((err: unknown) =>
+        console.error(
+          JSON.stringify({
+            level: 'error',
+            event: 'register_verification_email_failed',
+            error: err instanceof Error ? err.message : String(err),
+          })
+        )
+      );
+
     // Reenviar cookies de sesión generadas por Better Auth
     const headers = new Headers();
     const setCookie = createdRes.headers.get('set-cookie');
@@ -99,6 +114,7 @@ export function buildAuthAccountRoutes(deps: AppDeps): Hono<AppEnv> {
       role: u.role,
       cedula: u.cedula,
       cooperativaRuc: u.cooperativaRuc,
+      emailVerified: u.emailVerified,
       mustChangePassword: u.mustChangePassword,
       temporaryUntil: u.temporaryUntil,
     });
@@ -156,6 +172,22 @@ export function buildAuthAccountRoutes(deps: AppDeps): Hono<AppEnv> {
 
   // Better Auth endpoint handler (sign-in/username, sign-out, get-session, etc.)
   app.use('/auth/*', authRateLimit);
+  // Cada solicitud envía un correo (cuota Brevo gratuita: 300/día): se limita por destinatario
+  const mailThrottled = ['/auth/request-password-reset', '/auth/send-verification-email'];
+  for (const path of mailThrottled) {
+    app.use(path, async (c, next) => {
+      if (c.req.method !== 'POST') return next();
+      const body = (await c.req.raw.clone().json().catch(() => null)) as { email?: unknown } | null;
+      const email = String(body?.email ?? '').trim().toLowerCase().slice(0, 150);
+      if (!email) return next();
+      const allowed = await deps.locks.checkRateLimit(`mail:${path}:${email}`, MAIL_MAX_PER_HOUR, 60 * 60);
+      if (!allowed) {
+        return c.json({ message: 'Ya enviamos varios correos a esta dirección. Intenta de nuevo en una hora.' }, 429);
+      }
+      return next();
+    });
+  }
+
   // Límite de intentos por cuenta (además del límite por IP): frena fuerza bruta distribuida
   app.use('/auth/sign-in/*', async (c, next) => {
     if (c.req.method !== 'POST') return next();

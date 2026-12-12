@@ -33,6 +33,8 @@ export function buildBoletosAbordajeRoutes(deps: AppDeps): Hono<AppEnv> {
   // ==========================================
   app.post('/reservas', authMw, reserveLimiter, requireRoles('USUARIO', 'ADMIN'), async (c) => {
     const u = c.get('currentUser');
+    const unverified = requireVerifiedEmail(u);
+    if (unverified) return c.json(unverified, 403);
     const parsed = ReservaAsientosSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ message: parsed.error.issues[0]?.message || 'Datos inválidos' }, 400);
 
@@ -128,6 +130,8 @@ export function buildBoletosAbordajeRoutes(deps: AppDeps): Hono<AppEnv> {
   // ==========================================
   app.post('/boletos', authMw, boletoLimiter, requireRoles('USUARIO'), async (c) => {
     const u = c.get('currentUser');
+    const unverified = requireVerifiedEmail(u);
+    if (unverified) return c.json(unverified, 403);
     const parsed = BoletoCreateSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ message: parsed.error.issues[0]?.message || 'Datos inválidos' }, 400);
 
@@ -935,6 +939,16 @@ async function loadFullTicket(deps: AppDeps, boletoId: number) {
     cooperativaRuc: String(row.cooperativaRuc),
     pdfInput,
   };
+}
+
+function requireVerifiedEmail(u: { role: string; emailVerified: boolean }) {
+  if (u.role === 'USUARIO' && !u.emailVerified) {
+    return {
+      message: 'Verifica tu correo electrónico para reservar y comprar boletos. Revisa tu bandeja o solicita un nuevo enlace.',
+      code: 'EMAIL_NOT_VERIFIED',
+    };
+  }
+  return null;
 }
 
 function formatBoletoResponse(

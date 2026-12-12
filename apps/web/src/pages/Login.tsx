@@ -195,6 +195,12 @@ export const Login = () => {
             </form>
           )}
 
+          <div className="text-center text-sm">
+            <Link to="/recuperar" className="text-brand-700 font-semibold hover:underline">
+              ¿Olvidaste tu contraseña?
+            </Link>
+          </div>
+
           <div className="text-center text-sm text-surface-600">
             ¿Eres pasajero nuevo?{' '}
             <Link to="/register" className="text-brand-700 font-semibold hover:underline">
