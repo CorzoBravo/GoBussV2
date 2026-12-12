@@ -26,7 +26,7 @@ function formatShortDateEs(isoDay: string): string {
 export function buildUbicacionRoutes(deps: AppDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   const authMw = createAuthMiddleware(deps);
-  const climaLimiter = createRateLimitMiddleware(deps.locks, 'clima', 60, 60);
+  const climaLimiter = createRateLimitMiddleware(deps, 'clima', 60, 60);
 
   // Panel personalizado del pasajero con detección por GPS opcional o IP de Cloudflare
   app.get('/pasajero/inicio', authMw, requireRoles('USUARIO'), async (c) => {

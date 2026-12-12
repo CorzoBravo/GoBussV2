@@ -1,3 +1,4 @@
+import { DocumentoIdentidadSchema } from './cedula';
 import { z } from 'zod';
 
 export const RoleEnum = z.enum(['ADMIN', 'COOPERATIVA', 'CONDUCTOR', 'USUARIO']);
@@ -24,7 +25,7 @@ export const ResultadoAbordajeEnum = z.enum([
 export type ResultadoAbordaje = z.infer<typeof ResultadoAbordajeEnum>;
 
 export const RegisterPasajeroSchema = z.object({
-  cedula: z.string().trim().min(10, 'Mínimo 10 dígitos').max(15),
+  cedula: DocumentoIdentidadSchema,
   nombres: z.string().trim().min(2, 'Nombre requerido').max(100),
   email: z.string().trim().email('Correo inválido'),
   celular: z.string().trim().max(20).optional().nullable(),
@@ -103,7 +104,7 @@ export const UnidadCreateSchema = z.object({
 export const UnidadUpdateSchema = UnidadCreateSchema.partial();
 
 export const ConductorCreateSchema = z.object({
-  cedula: z.string().trim().min(10).max(15),
+  cedula: DocumentoIdentidadSchema,
   nombre: z.string().trim().min(2).max(100),
   celular: z.string().trim().max(20).optional().nullable(),
   rutaAsignadaId: z.number().int().positive().optional().nullable(),
@@ -118,7 +119,7 @@ export const ConductorUpdateSchema = z.object({
 });
 
 export const AyudanteCreateSchema = z.object({
-  cedula: z.string().trim().min(10).max(15),
+  cedula: DocumentoIdentidadSchema,
   nombres: z.string().trim().min(2).max(100),
   celular: z.string().trim().max(20).optional().nullable(),
   conductorCedula: z.string().trim().optional().nullable(),
@@ -216,21 +217,28 @@ export const BoletoCreateSchema = z.object({
   contexto: ContextoCompraSchema.optional(),
 });
 
+const FechaIsoSchema = z
+  .string()
+  .max(40)
+  .refine((v) => !Number.isNaN(Date.parse(v)), 'Fecha inválida');
+
 export const AbordajeVerificarSchema = z.object({
-  qrToken: z.string().trim().min(10),
+  qrToken: z.string().trim().min(10).max(4096),
   horarioId: z.number().int().positive().optional(),
   modo: z.enum(['ONLINE', 'OFFLINE_SYNC']).optional().default('ONLINE'),
-  scannedAt: z.string().optional(),
+  scannedAt: FechaIsoSchema.optional(),
 });
 
 export const AbordajeSincronizarSchema = z.object({
-  eventos: z.array(
-    z.object({
-      qrToken: z.string().trim().min(10),
-      horarioId: z.number().int().positive(),
-      scannedAt: z.string(),
-    })
-  ),
+  eventos: z
+    .array(
+      z.object({
+        qrToken: z.string().trim().min(10).max(4096),
+        horarioId: z.number().int().positive(),
+        scannedAt: FechaIsoSchema,
+      })
+    )
+    .max(500, 'Máximo 500 eventos por sincronización'),
 });
 
 export type RegisterPasajeroInput = z.infer<typeof RegisterPasajeroSchema>;

@@ -1,0 +1,55 @@
+name: Respaldo diario de base de datos
+
+# Gratis: usa GitHub Actions + pg_dump contra Supabase (pooler en modo sesión, IPv4).
+# Secretos requeridos (Settings -> Secrets and variables -> Actions):
+#   BACKUP_DATABASE_URL  cadena postgres:// del pooler de Supabase (puerto 5432, modo sesión)
+#   BACKUP_PASSPHRASE    frase larga para cifrar el respaldo (guárdala también fuera de GitHub)
+
+on:
+  schedule:
+    - cron: "0 7 * * *" # 02:00 hora Ecuador
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Instalar cliente PostgreSQL 17
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-17
+
+      - name: Volcar y cifrar
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          test -n "$BACKUP_DATABASE_URL" && test -n "$BACKUP_PASSPHRASE"
+          STAMP=$(date -u +%Y%m%d-%H%M%S)
+          pg_dump --format=custom --no-owner --no-privileges --schema=public "$BACKUP_DATABASE_URL" -f gobuss.dump
+          pg_restore --list gobuss.dump > /dev/null   # valida que el volcado es legible
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$BACKUP_PASSPHRASE" \
+              --symmetric --cipher-algo AES256 -o "gobuss-$STAMP.dump.gpg" gobuss.dump
+          rm -f gobuss.dump
+          ls -l gobuss-*.dump.gpg
+          echo "FILE=gobuss-$STAMP.dump.gpg" >> "$GITHUB_ENV"
+
+      - name: Guardar respaldo cifrado (30 días)
+        uses: actions/upload-artifact@v4
+        with:
+          name: gobuss-db-backup
+          path: ${{ env.FILE }}
+          retention-days: 30
+          if-no-files-found: error

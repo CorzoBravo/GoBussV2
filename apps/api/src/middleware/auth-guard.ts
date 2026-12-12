@@ -13,6 +13,7 @@ import type { EdgeCacheService } from '../services/edge-cache';
 import type { FetchLike } from '../services/external-data';
 import type { RequestGeo } from '../services/geo-risk';
 import type { AppConfig } from '../config/env';
+import { resolveCloudflareClientIp } from '../utils/client-ip';
 
 export type AuthUserRecord = typeof schema.user.$inferSelect;
 
@@ -27,6 +28,8 @@ export interface AppDeps {
   pdf: PdfGenerator;
   edgeCache?: EdgeCacheService;
   resolveGeo?: (req: Request) => RequestGeo;
+  /** IP confiable del cliente para límites de tasa; por defecto `CF-Connecting-IP`. */
+  resolveClientIp?: (req: Request) => string;
   fetchExternal?: FetchLike;
   lockBackend?: 'durable-objects' | 'hyperdrive-postgres' | 'redis' | 'memory';
   ssePollIntervalMs?: number;
@@ -258,19 +261,19 @@ export function ensureCoopAccess(c: Context<AppEnv>, targetRuc: string): Respons
   return c.json({ message: 'Acceso denegado a los recursos de otra cooperativa' }, 403);
 }
 
+export function getClientIp(deps: Pick<AppDeps, 'resolveClientIp'>, req: Request): string {
+  return deps.resolveClientIp ? deps.resolveClientIp(req) : resolveCloudflareClientIp(req.headers);
+}
+
 export function createRateLimitMiddleware(
-  locks: SeatLockManager,
+  deps: Pick<AppDeps, 'locks' | 'resolveClientIp'>,
   bucket: string,
   maxAttempts: number,
   windowSeconds: number
 ): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
-    const ip =
-      c.req.header('cf-connecting-ip')?.trim() ||
-      c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ||
-      c.req.header('x-real-ip')?.trim() ||
-      'local';
-    const allowed = await locks.checkRateLimit(`${bucket}:${ip}`, maxAttempts, windowSeconds);
+    const ip = getClientIp(deps, c.req.raw);
+    const allowed = await deps.locks.checkRateLimit(`${bucket}:${ip}`, maxAttempts, windowSeconds);
     if (!allowed) {
       return c.json({ message: 'Demasiadas solicitudes. Intenta nuevamente en unos segundos.' }, 429);
     }
