@@ -200,6 +200,8 @@ describe('GoBuss v2 E2E (Better Auth + Redis Locks + Typst + QR Ed25519 + Wallet
     });
     expect(p2.status).toBe(201);
     pasajero2Cookies = extractCookies(p2);
+    // Los pasajeros de las pruebas previas ya verificaron su correo (el flujo real se prueba al final)
+    await db.update(schema.user).set({ emailVerified: true }).where(eq(schema.user.role, 'USUARIO'));
   });
 
   test('aislamiento multi-cooperativa (Norte no puede leer ni modificar Sur)', async () => {
@@ -765,6 +767,89 @@ describe('GoBuss v2 E2E (Better Auth + Redis Locks + Typst + QR Ed25519 + Wallet
         headers: { 'cf-connecting-ip': `198.51.100.${i + 1}` }, // IPs distintas: solo el límite por cuenta aplica
         body: JSON.stringify({ username: 'victima-lockout', password: 'incorrecta-123' }),
       });
+      last = r.status;
+    }
+    expect(last).toBe(429);
+  });
+  test('correo: compra bloqueada hasta verificar, enlace de verificación y recuperación de clave', async () => {
+    const sent: Array<{ toEmail: string; subject: string; bodyHtml: string }> = [];
+    const mailAuth = createAuth(db, config, { sendEmail: async (m) => void sent.push(m) });
+    const mailApp = createApp({
+      db,
+      auth: mailAuth,
+      config,
+      locks: new MemorySeatLockManager(),
+      realtime: new RealtimeHub(),
+      emailQueue: new MemoryEmailQueue(config),
+      payment: new SimulatedPaymentGateway(),
+      pdf: typstPdfGenerator,
+    });
+    const call = (path: string, init: RequestInit = {}, cookies = '') => {
+      const headers = new Headers(init.headers);
+      if (cookies) headers.set('cookie', cookies);
+      if (init.body && !headers.has('content-type')) headers.set('content-type', 'application/json');
+      return mailApp.request(path, { ...init, headers });
+    };
+
+    const reg = await call('/api/registro/pasajero', {
+      method: 'POST',
+      body: JSON.stringify({ cedula: '1710000025', nombres: 'Verifica Correo', email: 'verifica@test.ec', password: 'ClaveVieja123!' }),
+    });
+    // 1710000025 ya es del conductor de pruebas: usar otra cédula válida
+    expect(reg.status).toBe(409);
+
+    const reg2 = await call('/api/registro/pasajero', {
+      method: 'POST',
+      body: JSON.stringify({ cedula: '1710000033', nombres: 'Verifica Correo', email: 'verifica@test.ec', password: 'ClaveVieja123!' }),
+    });
+    expect(reg2.status).toBe(201);
+    const cookies = extractCookies(reg2);
+
+    // 1. Sin verificar no puede reservar ni comprar
+    const blocked = await call('/api/reservas', { method: 'POST', body: JSON.stringify({ horarioId, asientosNumeros: [4] }) }, cookies);
+    expect(blocked.status).toBe(403);
+    expect(((await blocked.json()) as { code: string }).code).toBe('EMAIL_NOT_VERIFIED');
+    const perfil = await call('/api/cuenta/perfil', {}, cookies);
+    expect(((await perfil.json()) as { emailVerified: boolean }).emailVerified).toBe(false);
+
+    // 2. El registro envió el enlace de verificación; al abrirlo queda verificado
+    const verifMail = sent.find((m) => m.toEmail === 'verifica@test.ec' && /verifica/i.test(m.subject));
+    expect(verifMail).toBeDefined();
+    const verifyUrl = /href="([^"]+verify-email[^"]+)"/.exec(verifMail!.bodyHtml)![1].replace(/&amp;/g, '&');
+    const verified = await call(new URL(verifyUrl).pathname + new URL(verifyUrl).search);
+    expect([200, 302]).toContain(verified.status);
+    const row = await db.query.user.findFirst({ where: eq(schema.user.email, 'verifica@test.ec') });
+    expect(row?.emailVerified).toBe(true);
+
+    const allowed = await call('/api/reservas', { method: 'POST', body: JSON.stringify({ horarioId, asientosNumeros: [4] }) }, cookies);
+    expect(allowed.status).toBe(200);
+
+    // 3. Recuperación de clave: el enlace funciona una vez y cambia la contraseña
+    const reqReset = await call('/api/auth/request-password-reset', {
+      method: 'POST',
+      body: JSON.stringify({ email: 'verifica@test.ec', redirectTo: '/restablecer' }),
+    });
+    expect(reqReset.status).toBe(200);
+    const resetMail = sent.find((m) => /Restablece/i.test(m.subject));
+    expect(resetMail).toBeDefined();
+    const token = /reset-password\/([A-Za-z0-9_-]+)/.exec(resetMail!.bodyHtml)![1];
+
+    const weak = await call('/api/auth/reset-password', { method: 'POST', body: JSON.stringify({ newPassword: 'corta', token }) });
+    expect(weak.status).toBe(400);
+    const done = await call('/api/auth/reset-password', { method: 'POST', body: JSON.stringify({ newPassword: 'ClaveNueva456!', token }) });
+    expect(done.status).toBe(200);
+    const reuse = await call('/api/auth/reset-password', { method: 'POST', body: JSON.stringify({ newPassword: 'OtraClave789!', token }) });
+    expect(reuse.status).toBe(400);
+
+    const oldLogin = await call('/api/auth/sign-in/username', { method: 'POST', body: JSON.stringify({ username: '1710000033', password: 'ClaveVieja123!' }) });
+    expect(oldLogin.status).toBeGreaterThanOrEqual(400);
+    const newLogin = await call('/api/auth/sign-in/username', { method: 'POST', body: JSON.stringify({ username: '1710000033', password: 'ClaveNueva456!' }) });
+    expect(newLogin.status).toBe(200);
+
+    // 4. Límite de correos por destinatario (cuota gratuita de Brevo)
+    let last = 0;
+    for (let i = 0; i < 4; i++) {
+      const r = await call('/api/auth/send-verification-email', { method: 'POST', body: JSON.stringify({ email: 'otro-limite@test.ec' }) });
       last = r.status;
     }
     expect(last).toBe(429);

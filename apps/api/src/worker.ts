@@ -111,7 +111,7 @@ export default {
       prepare: false,
     });
 
-    const auth = createAuth(db, config);
+    const auth = createAuth(db, config, { waitUntil: (p) => ctx.waitUntil(p) });
     const pgLocks = new PostgresSeatLockManager(db);
     const locks = env.SEAT_ROOM
       ? new DurableSeatLockManager(env.SEAT_ROOM as unknown as SeatRoomNamespace, pgLocks)

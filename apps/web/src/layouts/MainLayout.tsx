@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthProvider';
+import { VerifyEmailBanner } from '../components/VerifyEmailBanner';
 
 export const MainLayout = () => {
   const { user, logout } = useAuth();
@@ -201,6 +202,7 @@ export const MainLayout = () => {
         )}
 
         <main id="panel-contenido" tabIndex={-1} className="p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto min-w-0">
+          <VerifyEmailBanner />
           <Outlet />
         </main>
       </div>

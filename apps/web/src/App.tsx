@@ -7,6 +7,7 @@ import { Landing } from './pages/public/Landing';
 import { LegalPage } from './pages/public/LegalPage';
 import { Login } from './pages/Login';
 import { Register } from './pages/Register';
+import { OlvideClave, RestablecerClave } from './pages/RecuperarClave';
 import { Dashboard } from './pages/Dashboard';
 import { BoletosList } from './pages/boletos/BoletosList';
 import { MisBoletos } from './pages/boletos/MisBoletos';
@@ -26,6 +27,8 @@ const ROUTE_TITLES: Record<string, string> = {
   '/terminos': 'Términos de uso | GoBuss',
   '/login': 'Iniciar sesión | GoBuss',
   '/register': 'Registro de pasajero | GoBuss',
+  '/recuperar': 'Recuperar contraseña | GoBuss',
+  '/restablecer': 'Nueva contraseña | GoBuss',
   '/dashboard': 'Panel de control | GoBuss',
   '/dashboard/cooperativas': 'Cooperativas | GoBuss',
   '/dashboard/boletos': 'Comprar boletos | GoBuss',
@@ -76,6 +79,8 @@ export function App() {
           <Route path="/" element={<Landing />} />
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />
+          <Route path="/recuperar" element={<OlvideClave />} />
+          <Route path="/restablecer" element={<RestablecerClave />} />
           <Route path="/privacidad" element={<LegalPage tipo="privacidad" />} />
           <Route path="/terminos" element={<LegalPage tipo="terminos" />} />
 

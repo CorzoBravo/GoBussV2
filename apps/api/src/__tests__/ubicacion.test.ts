@@ -271,6 +271,7 @@ describe('Ubicación de pasajero, clima, alertas y auditoría geo de compras', (
     });
     expect(reg.status).toBe(201);
     pasajeroCookies = extractCookies(reg);
+    await db.update(schema.user).set({ emailVerified: true }).where(eq(schema.user.email, 'lucia-geo@test.ec'));
   });
 
   beforeEach(() => {

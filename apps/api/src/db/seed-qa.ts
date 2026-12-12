@@ -66,6 +66,7 @@ export async function seedQaData(
         cooperativaRuc: params.cooperativaRuc ?? null,
         cedula: params.cedula ?? params.username,
         mustChangePassword: false,
+        emailVerified: true, // cuentas semilla de QA
       })
       .where(eq(schema.user.id, res.user.id));
 
