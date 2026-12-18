@@ -21,8 +21,23 @@ jobs:
   backup:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
     steps:
+      # Sin los secretos el respaldo se omite (aviso, no fallo) para no llenar de ejecuciones rojas.
+      - name: Comprobar secretos
+        id: cfg
+        run: |
+          if [ -n "$BACKUP_DATABASE_URL" ] && [ -n "$BACKUP_PASSPHRASE" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning title=Respaldo omitido::Faltan los secretos BACKUP_DATABASE_URL y/o BACKUP_PASSPHRASE (Settings -> Secrets and variables -> Actions). No se generó respaldo."
+          fi
+
       - name: Instalar cliente PostgreSQL 17
+        if: steps.cfg.outputs.ready == 'true'
         run: |
           sudo install -d /usr/share/postgresql-common/pgdg
           sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
@@ -31,12 +46,9 @@ jobs:
           sudo apt-get install -y -qq postgresql-client-17
 
       - name: Volcar y cifrar
-        env:
-          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
-          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        if: steps.cfg.outputs.ready == 'true'
         run: |
           set -euo pipefail
-          test -n "$BACKUP_DATABASE_URL" && test -n "$BACKUP_PASSPHRASE"
           STAMP=$(date -u +%Y%m%d-%H%M%S)
           pg_dump --format=custom --no-owner --no-privileges --schema=public "$BACKUP_DATABASE_URL" -f gobuss.dump
           pg_restore --list gobuss.dump > /dev/null   # valida que el volcado es legible
@@ -47,6 +59,7 @@ jobs:
           echo "FILE=gobuss-$STAMP.dump.gpg" >> "$GITHUB_ENV"
 
       - name: Guardar respaldo cifrado (30 días)
+        if: steps.cfg.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: gobuss-db-backup
